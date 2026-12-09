@@ -351,7 +351,10 @@ export const aufgaben = pgTable(
       .references(() => praxen.id),
     patientId: uuid(),
     zustaendigId: text().notNull(),
-    titel: text().notNull(),
+    /** Nur noch alte Aufgaben bis zur Verschlüsselung beim Start (aufgabenTitelVerschluesseln). */
+    titel: text(),
+    /** Freitext, kann Gesundheitsdaten enthalten („Befund anfordern …“), daher verschlüsselt. */
+    titelEnc: text(),
     faelligAm: date(),
     erledigtAm: timestamp({ withTimezone: true }),
     erstelltAm: erstelltAm(),

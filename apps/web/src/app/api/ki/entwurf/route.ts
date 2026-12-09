@@ -1,8 +1,8 @@
-import { nutzerMeldung } from "@lumiva/api";
+import { createCaller, nutzerMeldung } from "@lumiva/api";
 import { MAX_AUDIO_BYTES } from "@lumiva/api/ki";
 import { TRPCError } from "@trpc/server";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
-import { api } from "@/server/lumiva";
+import { kontextAus } from "@/server/lumiva";
 
 /**
  * Aufnahme hochladen, Doku-Entwurf zurück. Als Route statt Server-Aktion, weil Aufnahmen
@@ -12,14 +12,29 @@ export async function POST(req: Request) {
   // Wie bei Server-Aktionen: nur Anfragen von der eigenen Seite (Schutz vor CSRF).
   const herkunft = req.headers.get("origin");
   const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  if (!herkunft || !host || new URL(herkunft).host !== host) {
+  // „Origin: null“ (z. B. aus einer Sandbox) ist keine Adresse: ablehnen statt abstürzen.
+  if (!herkunft || !host || !URL.canParse(herkunft) || new URL(herkunft).host !== host) {
     return Response.json({ fehler: "Anfrage nicht erlaubt." }, { status: 403 });
   }
-  // Grob vorab prüfen, bevor die ganze Aufnahme in den Speicher gelesen wird.
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_AUDIO_BYTES + 1024 * 1024) {
+  // Erst Anmeldung prüfen, dann lesen: Sonst könnte jeder ohne Konto große Anfragen schicken,
+  // die vollständig im Speicher landen.
+  const kontext = await kontextAus(req.headers);
+  if (!kontext.benutzer?.zweiFaktor || !kontext.praxis) {
+    return Response.json({ fehler: "Bitte melde dich an." }, { status: 401 });
+  }
+  // Höchstens so viel lesen wie erlaubt, auch ohne oder mit falscher Längenangabe.
+  const grenze = MAX_AUDIO_BYTES + 1024 * 1024;
+  if (Number(req.headers.get("content-length") ?? 0) > grenze) {
     return Response.json({ fehler: "Die Aufnahme ist zu lang." }, { status: 413 });
   }
-  const daten = await req.formData();
+  const inhalt = await begrenztLesen(req, grenze);
+  if (!inhalt) return Response.json({ fehler: "Die Aufnahme ist zu lang." }, { status: 413 });
+  const daten = await new Response(inhalt, {
+    headers: { "content-type": req.headers.get("content-type") ?? "" },
+  })
+    .formData()
+    .catch(() => null);
+  if (!daten) return Response.json({ fehler: "Keine Aufnahme erhalten." }, { status: 400 });
   const audio = daten.get("audio");
   if (!(audio instanceof Blob)) {
     return Response.json({ fehler: "Keine Aufnahme erhalten." }, { status: 400 });
@@ -28,7 +43,7 @@ export async function POST(req: Request) {
     return Response.json({ fehler: "Die Aufnahme ist zu lang." }, { status: 413 });
   }
   try {
-    const { transkript, entwurf } = await (await api()).ki.entwurf({
+    const { transkript, entwurf } = await createCaller(kontext).ki.entwurf({
       patientId: String(daten.get("patientId") ?? ""),
       art: String(daten.get("art") ?? "verlauf") as "verlauf",
       modus: String(daten.get("modus") ?? "diktat") as "diktat",
@@ -42,4 +57,32 @@ export async function POST(req: Request) {
     }
     throw e;
   }
+}
+
+/** Liest den Inhalt der Anfrage, bricht aber ab, sobald er größer als `grenze` Bytes wird. */
+async function begrenztLesen(
+  req: Request,
+  grenze: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (!req.body) return new Uint8Array();
+  const leser = req.body.getReader();
+  const teile: Uint8Array[] = [];
+  let groesse = 0;
+  for (;;) {
+    const { done, value } = await leser.read();
+    if (done) break;
+    groesse += value.byteLength;
+    if (groesse > grenze) {
+      await leser.cancel();
+      return null;
+    }
+    teile.push(value);
+  }
+  const alles = new Uint8Array(groesse);
+  let pos = 0;
+  for (const t of teile) {
+    alles.set(t, pos);
+    pos += t.byteLength;
+  }
+  return alles;
 }

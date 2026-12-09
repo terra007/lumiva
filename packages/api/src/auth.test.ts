@@ -115,6 +115,14 @@ describe("Anmeldung mit Zwei-Faktor und „Passwort vergessen“", () => {
     expect(sitzung?.user.email).toBe(email);
   });
 
+  it("lehnt „Diesem Gerät vertrauen“ ab: der Code bleibt bei jeder Anmeldung nötig", async () => {
+    const { kopf } = await anmelden(PASSWORT);
+    await expect(
+      auth.api.verifyTOTP({ body: { code: totp(geheimnis), trustDevice: true }, headers: kopf }),
+    ).rejects.toMatchObject({ status: "BAD_REQUEST" });
+    expect(await auth.api.getSession({ headers: kopf })).toBeNull();
+  });
+
   it("lässt mit einem Wiederherstellungscode genau einmal hinein", async () => {
     const code = wiederherstellung[0] ?? "";
     const erste = await anmelden(PASSWORT);

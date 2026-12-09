@@ -13,6 +13,10 @@ x-logs: &logs
       max-size: 10m
       max-file: "5"
 
+# Prozesse in den Containern dürfen sich keine zusätzlichen Rechte verschaffen (setuid).
+x-haertung: &haertung
+  security_opt: ["no-new-privileges:true"]
+
 services:
   caddy:
     image: caddy:2.11.9-alpine
@@ -25,7 +29,8 @@ services:
       - caddy-daten:/data
       - caddy-konfig:/config
     depends_on: [web]
-    <<: *logs
+    networks: [vorne]
+    <<: [*logs, *haertung]
 
   web:
     build:
@@ -63,7 +68,8 @@ services:
       timeout: 10s
       start_period: 60s
       retries: 3
-    <<: *logs
+    networks: [vorne, intern, ki]
+    <<: [*logs, *haertung]
 
   datenbank:
     image: postgres:18.6-bookworm
@@ -78,16 +84,21 @@ services:
       test: ["CMD-SHELL", "pg_isready -U lumiva"]
       interval: 5s
       retries: 20
-    <<: *logs
+    # Nur die Web-App erreicht die Datenbank; Caddy und die KI-Dienste nicht.
+    networks: [intern]
+    <<: [*logs, *haertung]
 
-  # Sprache zu Text (Whisper, frei), OpenAI-kompatible Schnittstelle, ohne Internetzugriff nach dem Modell-Download.
+  # Sprache zu Text (Whisper, frei), OpenAI-kompatible Schnittstelle. Die KI-Dienste sind nur
+  # für die Web-App erreichbar, nicht für die Datenbank. Internetzugang haben sie, weil sie ihre
+  # Modelle selbst laden; die Aufnahmen schickt LUMIVA nur an sie, nie nach außen.
   whisper:
     image: ghcr.io/speaches-ai/speaches:0.8.3-cpu
     profiles: [ki]
     restart: unless-stopped
     volumes:
       - whisper-modelle:/home/ubuntu/.cache/huggingface/hub
-    <<: *logs
+    networks: [ki]
+    <<: [*logs, *haertung]
 
   # Freies Sprachmodell für den Doku-Entwurf.
   ollama:
@@ -96,7 +107,15 @@ services:
     restart: unless-stopped
     volumes:
       - ollama-modelle:/root/.ollama
-    <<: *logs
+    networks: [ki]
+    <<: [*logs, *haertung]
+
+networks:
+  vorne:
+  # Ohne Internetzugang: Datenbank.
+  intern:
+    internal: true
+  ki:
 
 volumes:
   caddy-daten:

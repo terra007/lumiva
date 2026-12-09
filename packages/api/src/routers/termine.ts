@@ -76,13 +76,21 @@ async function istAbgerechnet(ctx: Parameters<typeof patientLaden>[0], terminId:
 export const termineRouter = router({
   zeitraum: inPraxis
     .input(z.object({ von: z.date(), bis: z.date(), patientId: z.uuid().optional() }))
-    .query(({ ctx, input }) => {
+    .query(async ({ ctx, input }) => {
       // Für eine einzelne Person darf es ein Jahr sein, für den ganzen Kalender höchstens zwei Monate.
       const tage = input.patientId ? 400 : 62;
       if (input.bis.getTime() - input.von.getTime() > tage * 24 * 60 * MINUTE) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Der Zeitraum ist zu lang." });
       }
-      return termineImZeitraum(ctx, input.von, input.bis, input.patientId);
+      const termine = await termineImZeitraum(ctx, input.von, input.bis, input.patientId);
+      await protokollieren(
+        ctx,
+        "liste",
+        input.patientId ? "patient" : "termin",
+        input.patientId ?? null,
+        { anzahl: termine.length },
+      );
+      return termine;
     }),
 
   anlegen: inPraxis

@@ -90,13 +90,16 @@ async function noteLaden(ctx: Ctx, id: string) {
 export const honorarnotenRouter = router({
   offen: inPraxis.input(z.object({ patientId: z.uuid() })).query(async ({ ctx, input }) => {
     await patientLaden(ctx, input.patientId);
-    return offeneTermine(ctx, input.patientId);
+    const offen = await offeneTermine(ctx, input.patientId);
+    await protokollieren(ctx, "offen", "patient", input.patientId, { anzahl: offen.length });
+    return offen;
   }),
 
   /** Alle Patienten mit Sitzungen, für die noch eine Honorarnote gelegt werden kann. */
   abrechenbar: inPraxis.query(async ({ ctx }) => {
     const offen = await offeneTermine(ctx);
     const ids = [...new Set(offen.map((t) => t.patientId))];
+    await protokollieren(ctx, "abrechenbar", "honorarnote", null, { patienten: ids.length });
     if (ids.length === 0) return [];
     const namen = new Map(
       (
@@ -146,6 +149,9 @@ export const honorarnotenRouter = router({
         ctx.praxis.id,
         zeilen.map((z) => z.note).filter((n) => !n.bezahltAm && !n.storniertAm),
       );
+      await protokollieren(ctx, "liste", "honorarnote", input?.patientId ?? null, {
+        anzahl: zeilen.length,
+      });
       return zeilen.map(({ note, vornameEnc, nachnameEnc }) => ({
         id: note.id,
         /** Noch offen nach kassierten Zahlungen; bei bezahlten und stornierten Noten 0. */

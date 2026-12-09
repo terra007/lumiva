@@ -126,6 +126,8 @@ export const patientenRouter = router({
             : and(patientenFilter(ctx), eq(schema.patienten.status, status)),
         );
       const patienten = zeilen.map((z) => entschluesselt(ctx, z));
+      // Auch die Liste entschlüsselt Stammdaten (Name, SV-Nummer, Anschrift) aller sichtbaren Patienten.
+      await protokollieren(ctx, "liste", "patient", null, { status, anzahl: patienten.length });
       const sitzungen = await sitzungenGezaehlt(
         ctx.db,
         ctx.praxis.id,

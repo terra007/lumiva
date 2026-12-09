@@ -1,11 +1,19 @@
 {$LUMIVA_DOMAIN} {
 	encode zstd gzip
+	# Größte erlaubte Anfrage: Diktat-Aufnahmen bis 40 MB, Rest deutlich kleiner.
+	request_body {
+		max_size 45MB
+	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		Referrer-Policy same-origin
 		# Mikrofon nur für LUMIVA selbst (Diktat).
 		Permissions-Policy "microphone=(self), camera=()"
+		# Content-Security-Policy und Schutz vor Einbetten setzt die Web-App (next.config.ts).
+		-Server
+		-Via
+		defer
 	}
 	reverse_proxy web:3000
 }

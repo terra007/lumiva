@@ -87,6 +87,13 @@ export function authErstellen({
     hooks: {
       // Serverseitig, nicht nur in der Oberfläche: Auch ein direkter API-Aufruf legt kein Konto an.
       before: createAuthMiddleware(async (ctx) => {
+        // „Diesem Gerät vertrauen“ würde den Zwei-Faktor-Code 30 Tage lang abschalten (rollierend).
+        // Die Oberfläche bietet es nicht an; auch ein direkter Aufruf soll es nicht können.
+        if (ctx.path.startsWith("/two-factor/") && ctx.body?.trustDevice) {
+          throw new APIError("BAD_REQUEST", {
+            message: "Der Zwei-Faktor-Code ist bei jeder Anmeldung nötig.",
+          });
+        }
         if (!ctx.path.startsWith("/sign-up")) return;
         if (await registrierungMoeglich(db, registrierungOffen)) return;
         throw new APIError("FORBIDDEN", {
@@ -95,7 +102,8 @@ export function authErstellen({
         });
       }),
     },
-    session: { expiresIn: 60 * 60 * 12, updateAge: 60 * 60 },
+    // Fest 12 Stunden ab Anmeldung, ohne Verlängerung: Auch eine gestohlene Sitzung läuft ab.
+    session: { expiresIn: 60 * 60 * 12, disableSessionRefresh: true },
     trustedOrigins: ["lumiva://", ...vertrauteHerkuenfte],
     plugins: [
       expo(),

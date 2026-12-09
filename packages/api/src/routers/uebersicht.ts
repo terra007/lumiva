@@ -3,6 +3,7 @@ import { tageAddieren, wienDatum, wienZuDate } from "@lumiva/domain";
 import { and, count, eq, isNull, sum } from "drizzle-orm";
 import { patientenFilter } from "../sichtbarkeit";
 import { inPraxis, router } from "../trpc";
+import { protokollieren } from "../werkzeuge";
 import { termineImZeitraum } from "./termine";
 
 /** Beginn und Ende des heutigen Tages in Wien, als Zeitpunkte. */
@@ -46,6 +47,7 @@ export const uebersichtRouter = router({
         .from(schema.patienten)
         .where(and(patientenFilter(ctx), eq(schema.patienten.status, "aktiv"))),
     ]);
+    await protokollieren(ctx, "uebersicht", "termin", null, { anzahl: termine.length });
     return {
       datum,
       termine,

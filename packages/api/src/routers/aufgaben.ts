@@ -1,10 +1,19 @@
-import { schema } from "@lumiva/db";
+import { randomUUID } from "node:crypto";
+import { type Datenbank, schema } from "@lumiva/db";
+import { datenschluesselEntpacken, verschluesseln } from "@lumiva/db/crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { patientLaden } from "../sichtbarkeit";
 import { inPraxis, router } from "../trpc";
-import { patientName } from "../werkzeuge";
+import { dec, enc, patientName, protokollieren } from "../werkzeuge";
+
+type Aufgabe = typeof schema.aufgaben.$inferSelect;
+
+/** Titel lesen: verschlüsselt, oder bei alten Aufgaben noch im Klartext bis zum nächsten Start. */
+function titelLesen(praxis: Parameters<typeof dec>[0], a: Aufgabe): string {
+  return a.titelEnc ? dec(praxis, "aufgaben.titel", a.id, a.titelEnc) : (a.titel ?? "");
+}
 
 export const aufgabenRouter = router({
   liste: inPraxis
@@ -33,13 +42,20 @@ export const aufgabenRouter = router({
         .orderBy(
           input?.erledigt ? desc(schema.aufgaben.erledigtAm) : asc(schema.aufgaben.faelligAm),
         );
-      return zeilen.map(({ aufgabe, vornameEnc, nachnameEnc }) => ({
-        ...aufgabe,
-        patientName:
-          aufgabe.patientId && vornameEnc && nachnameEnc
-            ? patientName(ctx.praxis, aufgabe.patientId, vornameEnc, nachnameEnc)
-            : null,
-      }));
+      await protokollieren(ctx, "liste", "aufgabe", input?.patientId ?? null, {
+        anzahl: zeilen.length,
+      });
+      return zeilen.map(({ aufgabe, vornameEnc, nachnameEnc }) => {
+        const { titelEnc: _, ...rest } = aufgabe;
+        return {
+          ...rest,
+          titel: titelLesen(ctx.praxis, aufgabe),
+          patientName:
+            aufgabe.patientId && vornameEnc && nachnameEnc
+              ? patientName(ctx.praxis, aufgabe.patientId, vornameEnc, nachnameEnc)
+              : null,
+        };
+      });
     }),
 
   anlegen: inPraxis
@@ -52,13 +68,16 @@ export const aufgabenRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       if (input.patientId) await patientLaden(ctx, input.patientId);
+      const id = randomUUID();
       await ctx.db.insert(schema.aufgaben).values({
+        id,
         praxisId: ctx.praxis.id,
         zustaendigId: ctx.benutzer.id,
-        titel: input.titel,
+        titelEnc: enc(ctx.praxis, "aufgaben.titel", id, input.titel),
         faelligAm: input.faelligAm ?? null,
         patientId: input.patientId ?? null,
       });
+      await protokollieren(ctx, "angelegt", "aufgabe", id, { mitPatient: !!input.patientId });
     }),
 
   erledigen: inPraxis
@@ -76,10 +95,11 @@ export const aufgabenRouter = router({
         )
         .returning({ id: schema.aufgaben.id });
       if (r.length === 0) throw new TRPCError({ code: "NOT_FOUND" });
+      await protokollieren(ctx, input.erledigt ? "erledigt" : "wieder_offen", "aufgabe", input.id);
     }),
 
   loeschen: inPraxis.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
-    await ctx.db
+    const r = await ctx.db
       .delete(schema.aufgaben)
       .where(
         and(
@@ -87,6 +107,34 @@ export const aufgabenRouter = router({
           eq(schema.aufgaben.praxisId, ctx.praxis.id),
           eq(schema.aufgaben.zustaendigId, ctx.benutzer.id),
         ),
-      );
+      )
+      .returning({ id: schema.aufgaben.id });
+    if (r.length > 0) await protokollieren(ctx, "geloescht", "aufgabe", input.id);
   }),
 });
+
+/**
+ * Verschlüsselt Titel alter Aufgaben, die noch im Klartext gespeichert sind (vor 12/2026).
+ * Läuft beim Start der Web-App; danach gibt es keinen Klartext mehr.
+ */
+export async function aufgabenTitelVerschluesseln(
+  db: Datenbank,
+  hauptschluessel: Buffer,
+): Promise<number> {
+  const alte = await db
+    .select({ aufgabe: schema.aufgaben, schluesselEnc: schema.praxen.datenschluesselEnc })
+    .from(schema.aufgaben)
+    .innerJoin(schema.praxen, eq(schema.praxen.id, schema.aufgaben.praxisId))
+    .where(and(isNotNull(schema.aufgaben.titel), isNull(schema.aufgaben.titelEnc)));
+  for (const { aufgabe, schluesselEnc } of alte) {
+    const schluessel = datenschluesselEntpacken(schluesselEnc, hauptschluessel, aufgabe.praxisId);
+    await db
+      .update(schema.aufgaben)
+      .set({
+        titelEnc: verschluesseln(aufgabe.titel ?? "", schluessel, `aufgaben.titel:${aufgabe.id}`),
+        titel: null,
+      })
+      .where(eq(schema.aufgaben.id, aufgabe.id));
+  }
+  return alte.length;
+}

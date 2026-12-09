@@ -26,7 +26,8 @@ export function mailVersand(daten: string): MailSenden | undefined {
         ? { user: env.LUMIVA_SMTP_BENUTZER, pass: env.LUMIVA_SMTP_PASSWORT ?? "" }
         : undefined,
     });
-    const absender = env.LUMIVA_MAIL_ABSENDER ?? env.LUMIVA_SMTP_BENUTZER;
+    // || statt ??: docker-compose setzt eine leere Angabe, wenn MAIL_ABSENDER fehlt.
+    const absender = env.LUMIVA_MAIL_ABSENDER || env.LUMIVA_SMTP_BENUTZER;
     return async ({ an, betreff, text }) => {
       await transport.sendMail({ from: `LUMIVA <${absender}>`, to: an, subject: betreff, text });
     };

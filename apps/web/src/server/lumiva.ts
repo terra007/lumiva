@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   type Auth,
+  aufgabenTitelVerschluesseln,
   authErstellen,
   createCaller,
   kontextErstellen,
@@ -69,6 +70,9 @@ async function starten(): Promise<Dienste> {
         ordner: path.join(DATEN, "datenbank"),
         migrationen,
       });
+  const hauptschluessel = hauptschluesselLaden();
+  // Alte Aufgaben-Titel im Klartext einmalig verschlüsseln (seit 12/2026 nur noch verschlüsselt).
+  await aufgabenTitelVerschluesseln(db, hauptschluessel);
   const mailSenden = mailVersand(DATEN);
   const auth = authErstellen({
     db,
@@ -78,7 +82,7 @@ async function starten(): Promise<Dienste> {
     mailSenden,
     registrierungOffen: REGISTRIERUNG_OFFEN,
   });
-  return { db, auth, hauptschluessel: hauptschluesselLaden(), passwortPerMail: !!mailSenden };
+  return { db, auth, hauptschluessel, passwortPerMail: !!mailSenden };
 }
 
 // Eine Instanz je Serverprozess, auch über Hot Reload hinweg.

@@ -78,6 +78,13 @@
       "when": 1796843018027,
       "tag": "0010_hellocash",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796848476039,
+      "tag": "0011_aufgaben_titel_verschluesseln",
+      "breakpoints": true
     }
   ]
 }
