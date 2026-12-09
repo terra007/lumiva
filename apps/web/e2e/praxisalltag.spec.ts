@@ -85,15 +85,17 @@ test("Aufgaben anlegen und erledigen", async ({ page }) => {
   await page.getByRole("button", { name: "Hinzufügen" }).click();
   const aufgabe = page.getByRole("listitem").filter({ hasText: "Befund anfordern" });
   await expect(aufgabe).toBeVisible();
-  await aufgabe.getByRole("button", { name: "✓" }).click();
-  await expect(page.getByRole("button", { name: "↺" })).toBeVisible();
+  await aufgabe.getByRole("button", { name: "Als erledigt markieren" }).click();
+  await expect(page.getByRole("button", { name: "Wieder öffnen" })).toBeVisible();
 });
 
 test("Feiertage und Urlaub im Kalender", async ({ page }) => {
   await neuePraxis(page);
   await page.goto("/kalender?woche=2026-12-21");
-  await expect(page.getByText("Christtag")).toBeVisible();
-  await expect(page.getByText("Stefanitag")).toBeVisible();
+  // Die Namen stehen im Raster und in der Wochenliste fürs Handy; sichtbar ist je eine Fassung.
+  const sichtbar = { visible: true };
+  await expect(page.getByText("Christtag").filter(sichtbar)).toBeVisible();
+  await expect(page.getByText("Stefanitag").filter(sichtbar)).toBeVisible();
 
   const karte = page.locator("section", { hasText: "Urlaub und Abwesenheit" });
   await karte.getByLabel("Von").fill("2026-12-28");
@@ -103,8 +105,8 @@ test("Feiertage und Urlaub im Kalender", async ({ page }) => {
   await expect(karte.getByText("28.12.2026 – 02.01.2027")).toBeVisible();
 
   await page.goto("/kalender?woche=2026-12-28");
-  await expect(page.getByText("Neujahr")).toBeVisible();
-  await expect(page.getByText("Urlaub", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Neujahr").filter(sichtbar)).toBeVisible();
+  await expect(page.getByText("Urlaub", { exact: true }).filter(sichtbar).first()).toBeVisible();
 
   page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Abwesenheit löschen" }).click();
@@ -118,13 +120,6 @@ test("Praxisdaten und Honorare in den Einstellungen ändern", async ({ page }) =
   await page.getByRole("button", { name: "Speichern" }).first().click();
   await page.reload();
   await expect(page.getByLabel("Telefon")).toHaveValue("+43 1 234 56 78");
-});
-
-test("Beispieldaten füllen eine leere Praxis", async ({ page }) => {
-  await neuePraxis(page);
-  await page.getByRole("button", { name: "Beispieldaten laden" }).click();
-  await page.goto("/patienten");
-  await expect(page.getByRole("row")).toHaveCount(7);
 });
 
 test("Klick ins Kalenderraster schlägt Tag und Uhrzeit für den neuen Termin vor", async ({

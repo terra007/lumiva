@@ -75,7 +75,9 @@ in `.env`, prüft alles und startet. Die KI ist zunächst aus; zuschalten siehe 
 **Den Inhalt der `.env` sofort sichern** (Passwortmanager und Ausdruck im Safe). Ohne
 `LUMIVA_HAUPTSCHLUESSEL` sind alle Akten unlesbar, auch aus jedem Backup.
 
-Danach ist LUMIVA unter `https://deine-domain` erreichbar: Konto anlegen, Praxis einrichten.
+Danach ist LUMIVA unter `https://deine-domain` erreichbar: Konto anlegen, Zwei-Faktor-Anmeldung
+einrichten, Praxis einrichten. „Konto erstellen“ gibt es nur, solange noch kein Konto existiert;
+danach ist die Registrierung geschlossen, auch für direkte Aufrufe der Schnittstelle.
 
 ## 4. Backups
 
@@ -110,6 +112,14 @@ Auf einem neuen Server: Schritte 2 und 3 wie oben, aber vorher die gesicherte `.
   `./einrichten.sh` ausführen. Abschalten: Zeile leeren und `docker compose up -d --remove-orphans`.
 - **Zustand:** `docker compose ps`, Logs: `docker compose logs -f web`.
 - **Mobile App:** Beim Bauen der App `EXPO_PUBLIC_API_URL=https://deine-domain` setzen.
+- **E-Mail für „Passwort vergessen“:** ein Postfach anlegen (z. B. `noreply@deinedomain.at` bei
+  IONOS), in `.env` `SMTP_HOST`, `SMTP_BENUTZER`, `SMTP_PASSWORT` und `MAIL_ABSENDER` eintragen und
+  `docker compose up -d` ausführen. Ohne Postfach fehlt der Link auf der Anmeldeseite.
+- **Passwort zurücksetzen ohne E-Mail:** `sudo ./passwort-zuruecksetzen.sh name@example.at`
+- **Zwei-Faktor-Anmeldung** ist für alle Konten Pflicht. Hat jemand Handy und
+  Wiederherstellungscodes verloren: `sudo ./zwei-faktor-zuruecksetzen.sh name@example.at`. Danach
+  meldet er sich mit dem Passwort an und richtet die Authenticator-App neu ein. Vorher sicher
+  klären, dass die Anfrage wirklich von ihm kommt (Rückruf unter der bekannten Nummer).
 - **Zugriff aufs Server-Konto** nur für dich; SSH-Schlüssel nicht weitergeben.
 
 ## KI und Datenschutz

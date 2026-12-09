@@ -1,4 +1,15 @@
-import { expect, PASSWORT, praxisAnlegen, registrieren, test } from "./hilfen";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  anmelden,
+  codeFuer,
+  expect,
+  neueEmail,
+  PASSWORT,
+  praxisAnlegen,
+  registrieren,
+  test,
+} from "./hilfen";
 
 test("ohne Anmeldung geht es zur Anmeldeseite", async ({ page }) => {
   await page.goto("/patienten");
@@ -6,7 +17,23 @@ test("ohne Anmeldung geht es zur Anmeldeseite", async ({ page }) => {
   await expect(page.getByText("Klarheit für deine Praxis.")).toBeVisible();
 });
 
-test("Konto erstellen, Praxis anlegen, abmelden und wieder anmelden", async ({ page }) => {
+test("ohne Zwei-Faktor-Anmeldung geht es nur zum Einrichten", async ({ page }) => {
+  await page.goto("/anmelden");
+  await page.getByRole("button", { name: "Konto erstellen" }).first().click();
+  await page.getByLabel("Name mit Titel").fill("Mag. Ohne Zweitfaktor");
+  await page.getByLabel("E-Mail").fill(neueEmail());
+  await page.getByLabel("Passwort").fill(PASSWORT);
+  await page.locator("form").getByRole("button", { name: "Konto erstellen" }).click();
+  await expect(page).toHaveURL(/\/zwei-faktor$/);
+  for (const pfad of ["/", "/patienten", "/einrichten", "/einstellungen"]) {
+    await page.goto(pfad);
+    await expect(page, pfad).toHaveURL(/\/zwei-faktor$/);
+  }
+  const api = await page.request.get("/api/trpc/praxis.einstellungen");
+  expect(api.status()).toBe(403);
+});
+
+test("Konto erstellen, Praxis anlegen, abmelden und mit Code wieder anmelden", async ({ page }) => {
   const email = await registrieren(page, "Mag. Lena Test");
   await expect(page.getByRole("heading", { name: "Willkommen, Mag. Lena Test" })).toBeVisible();
   await praxisAnlegen(page, "Praxis Test");
@@ -20,9 +47,56 @@ test("Konto erstellen, Praxis anlegen, abmelden und wieder anmelden", async ({ p
   await page.locator("form").getByRole("button", { name: "Anmelden" }).click();
   await expect(page.locator("p[role=alert]")).toHaveText("E-Mail oder Passwort stimmt nicht.");
 
+  // Das richtige Passwort allein reicht nicht: Erst der Code öffnet die Praxis.
   await page.getByLabel("Passwort").fill(PASSWORT);
   await page.locator("form").getByRole("button", { name: "Anmelden" }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Zwei-Faktor-Anmeldung" })).toBeVisible();
+  await page.goto("/patienten");
+  await expect(page).toHaveURL(/\/anmelden$/);
+
+  await anmelden(page, email);
+  await expect(page.getByText("Praxis Test · Inhaber")).toBeVisible();
+});
+
+test("Passwort vergessen: Link per E-Mail, neues Passwort, Anmeldung mit Code", async ({
+  page,
+}) => {
+  const email = await registrieren(page);
+  await praxisAnlegen(page);
+  await page.context().clearCookies();
+
+  await page.goto("/anmelden");
+  await page.getByRole("link", { name: "Passwort vergessen?" }).click();
+  // Sonst landet die E-Mail noch im Feld der Anmeldeseite.
+  await expect(page.getByRole("heading", { name: "Passwort vergessen" })).toBeVisible();
+  await page.getByLabel("E-Mail").fill(email);
+  await page.getByRole("button", { name: "Link senden" }).click();
+  await expect(page.getByText("Wenn es zu dieser E-Mail ein Konto gibt")).toBeVisible();
+
+  // Die Testumgebung legt Mails als Dateien ab (LUMIVA_MAIL_ORDNER).
+  const ordner = path.join(process.env.LUMIVA_E2E_DATEN ?? "", "mails");
+  let link = "";
+  await expect(async () => {
+    for (const datei of await readdir(ordner)) {
+      const text = await readFile(path.join(ordner, datei), "utf8");
+      if (text.includes(`An: ${email}`)) link = text.match(/https?:\/\/\S+/)?.[0] ?? "";
+    }
+    expect(link).not.toBe("");
+  }).toPass();
+
+  await page.goto(link);
+  await expect(page).toHaveURL(/\/passwort-neu\?token=/);
+  await page.getByLabel("Neues Passwort").fill("ganz-neues-passwort-1");
+  await page.getByLabel("Noch einmal").fill("ganz-neues-passwort-1");
+  await page.getByRole("button", { name: "Passwort speichern" }).click();
+  await expect(page.getByText("Dein Passwort ist geändert.")).toBeVisible();
+
+  // Der Link gilt nur einmal.
+  await page.goto(link);
+  await expect(page.getByRole("heading", { name: "Link nicht mehr gültig" })).toBeVisible();
+
+  await anmelden(page, email, "ganz-neues-passwort-1");
+  expect(codeFuer(email)).toMatch(/^\d{6}$/);
 });
 
 test("doppelte Registrierung wird abgelehnt", async ({ page, browser }) => {

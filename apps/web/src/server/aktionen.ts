@@ -112,10 +112,6 @@ export async function sitzungsartSpeichern(_: Ergebnis, d: FormData): Promise<Er
   );
 }
 
-export async function demoLaden(_: Ergebnis): Promise<Ergebnis> {
-  return ausfuehren(async () => (await api()).demo.laden());
-}
-
 // Patienten
 
 function stammdaten(d: FormData) {

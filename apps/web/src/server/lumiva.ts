@@ -1,15 +1,29 @@
 import "server-only";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type Auth, authErstellen, createCaller, kontextErstellen } from "@lumiva/api";
+import {
+  type Auth,
+  authErstellen,
+  createCaller,
+  kontextErstellen,
+  registrierungMoeglich,
+} from "@lumiva/api";
 import { type Datenbank, datenbankVerbinden } from "@lumiva/db";
 import { neuerSchluessel, schluesselAusBase64 } from "@lumiva/db/crypto";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { cache } from "react";
 import { herkuenfte } from "./herkuenfte";
+import { mailVersand } from "./mail";
 
-type Dienste = { db: Datenbank; auth: Auth; hauptschluessel: Buffer };
+type Dienste = {
+  db: Datenbank;
+  auth: Auth;
+  hauptschluessel: Buffer;
+  /** „Passwort vergessen“ per E-Mail möglich (Mailversand eingerichtet). */
+  passwortPerMail: boolean;
+};
 
 const REPO = path.resolve(process.cwd(), "../..");
 const DATEN = process.env.LUMIVA_DATEN ?? path.join(REPO, ".lumiva-daten");
@@ -43,6 +57,9 @@ function geheimnisLaden(): string {
   return readFileSync(datei, "utf8").trim();
 }
 
+/** Nur für Tests: Konten frei anlegen. Im Betrieb gibt es nur das erste Konto bei der Ersteinrichtung. */
+const REGISTRIERUNG_OFFEN = process.env.LUMIVA_REGISTRIERUNG_OFFEN === "1";
+
 async function starten(): Promise<Dienste> {
   const migrationen = path.join(REPO, "packages/db/drizzle");
   const db = process.env.DATABASE_URL
@@ -52,13 +69,16 @@ async function starten(): Promise<Dienste> {
         ordner: path.join(DATEN, "datenbank"),
         migrationen,
       });
+  const mailSenden = mailVersand(DATEN);
   const auth = authErstellen({
     db,
     secret: geheimnisLaden(),
     baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
     vertrauteHerkuenfte: herkuenfte(),
+    mailSenden,
+    registrierungOffen: REGISTRIERUNG_OFFEN,
   });
-  return { db, auth, hauptschluessel: hauptschluesselLaden() };
+  return { db, auth, hauptschluessel: hauptschluesselLaden(), passwortPerMail: !!mailSenden };
 }
 
 // Eine Instanz je Serverprozess, auch über Hot Reload hinweg.
@@ -88,6 +108,20 @@ const anfrageKontext = cache(async () => kontextAus(await headers()));
 export async function praxisApi() {
   const kontext = await anfrageKontext();
   if (!kontext.benutzer) redirect("/anmelden");
+  if (!kontext.benutzer.zweiFaktor) redirect("/zwei-faktor");
   if (!kontext.praxis) redirect("/einrichten");
   return createCaller(kontext);
+}
+
+/** Ob „Passwort vergessen“ angeboten wird: nur mit eingerichtetem Mailversand. */
+export async function passwortPerMail(): Promise<boolean> {
+  // Erst zur Laufzeit: Beim Bauen gibt es weder Geheimnisse noch Datenbank.
+  await connection();
+  return (await dienste()).passwortPerMail;
+}
+
+/** Ob „Konto erstellen“ angeboten wird: nur bei der Ersteinrichtung (noch kein Konto). */
+export async function registrierungAngeboten(): Promise<boolean> {
+  await connection();
+  return registrierungMoeglich((await dienste()).db, REGISTRIERUNG_OFFEN);
 }
