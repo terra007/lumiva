@@ -1,0 +1,102 @@
+import type { Page } from "@playwright/test";
+import {
+  dokuMitDiagnose,
+  erledigteSitzung,
+  expect,
+  honorarnoteAusstellen,
+  neuePraxis,
+  patientAnlegen,
+  test,
+} from "./hilfen";
+
+/** Die nachgebaute helloCash-API läuft neben dem Testserver (playwright.config.ts). */
+const HELLOCASH = `http://localhost:${Number(process.env.LUMIVA_E2E_PORT ?? 3100) + 1}`;
+
+async function anfragenAnHellocash(): Promise<{ methode: string; pfad: string; body: unknown }[]> {
+  return (await fetch(`${HELLOCASH}/_anfragen`)).json();
+}
+
+async function kasseEinrichten(page: Page) {
+  await page.goto("/einstellungen");
+  await page.getByLabel("API-Token").fill("hc_test");
+  await page.getByRole("button", { name: "Speichern und prüfen" }).click();
+  await expect(page.getByRole("button", { name: "helloCash trennen" })).toBeVisible();
+  // Jetzt kennt LUMIVA die Mitarbeiter aus helloCash.
+  await page.getByLabel("Kassier").selectOption({ label: "Empfang" });
+  await page.getByRole("button", { name: "Speichern und prüfen" }).click();
+  await expect(page.getByLabel("Kassier")).toHaveValue("7");
+}
+
+test("helloCash: falsches Token wird beim Einrichten abgelehnt", async ({ page }) => {
+  await neuePraxis(page);
+  await page.goto("/einstellungen");
+  await page.getByLabel("API-Token").fill("falsch");
+  await page.getByRole("button", { name: "Speichern und prüfen" }).click();
+  await expect(page.getByText(/Token ist ungültig/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "helloCash trennen" })).toHaveCount(0);
+});
+
+test("helloCash: Honorarnote bar kassieren, Beleg zeigen, mit der Note stornieren", async ({
+  page,
+}) => {
+  await neuePraxis(page);
+  await kasseEinrichten(page);
+  const patientId = await patientAnlegen(page);
+  await dokuMitDiagnose(page, patientId);
+  await erledigteSitzung(page, patientId);
+  const nummer = await honorarnoteAusstellen(page, patientId);
+
+  await page.goto("/honorarnoten");
+  const zeile = page.getByRole("row", { name: new RegExp(nummer) });
+  await zeile.getByRole("button", { name: /^Kassieren € 90,00/ }).click();
+  const fenster = page.getByRole("dialog", { name: "Kassieren" });
+  await fenster.getByRole("button", { name: "Bar" }).click();
+  await expect(fenster.getByText(/Bezahlt \(Bar\), Beleg T-\d+/)).toBeVisible();
+  await expect(fenster.getByRole("img", { name: "QR-Code zum digitalen Beleg" })).toBeVisible();
+  await expect(fenster.getByRole("link", { name: "den Beleg als Link" })).toHaveAttribute(
+    "href",
+    new RegExp(`^${HELLOCASH}/beleg/\\d+$`),
+  );
+  await fenster.getByRole("button", { name: "Fertig" }).click();
+  await expect(fenster).toHaveCount(0);
+  await expect(zeile.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
+
+  const beleg = (await anfragenAnHellocash()).filter((a) => a.pfad === "/invoices").at(-1);
+  expect(beleg?.body).toMatchObject({
+    items: [{ name: `Honorar lt. Honorarnote ${nummer}`, quantity: 1, price: 90, tax_rate: 0 }],
+    payment_method: "Bar",
+    cashier_id: 7,
+  });
+  // Keine Namen oder Diagnosen an helloCash.
+  expect(JSON.stringify(await anfragenAnHellocash())).not.toMatch(/Anna|Berger|F32/);
+
+  page.once("dialog", (d) => d.accept());
+  await zeile.getByRole("button", { name: "Stornieren" }).click();
+  await expect(zeile.locator(".abzeichen", { hasText: "Storniert" })).toBeVisible();
+  const storno = (await anfragenAnHellocash()).filter((a) => a.pfad.endsWith("/cancellation"));
+  expect(storno.at(-1)?.body).toMatchObject({ reason: `Storno Honorarnote ${nummer}` });
+});
+
+test("helloCash: Sitzung gleich danach mit Bankomatkarte kassieren", async ({ page }) => {
+  await neuePraxis(page);
+  await kasseEinrichten(page);
+  const patientId = await patientAnlegen(page);
+  await dokuMitDiagnose(page, patientId);
+  await erledigteSitzung(page, patientId);
+
+  await page.goto(`/patienten/${patientId}`);
+  const termine = page.locator("section", { has: page.getByRole("heading", { name: "Termine" }) });
+  await termine.getByRole("button", { name: /^Kassieren € 90,00/ }).click();
+  const fenster = page.getByRole("dialog", { name: "Kassieren" });
+  await fenster.getByRole("button", { name: "Bankomatkarte" }).click();
+  await expect(fenster.getByText(/Bezahlt \(Bankomat\)/)).toBeVisible();
+  await fenster.getByRole("button", { name: "Fertig" }).click();
+  await expect(termine.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
+  await expect(termine.getByRole("button", { name: /^Kassieren/ })).toHaveCount(0);
+
+  // Die Honorarnote über die bezahlte Sitzung ist gleich bezahlt.
+  const nummer = await honorarnoteAusstellen(page, patientId);
+  await page.goto("/honorarnoten");
+  const zeile = page.getByRole("row", { name: new RegExp(nummer) });
+  await expect(zeile.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
+});

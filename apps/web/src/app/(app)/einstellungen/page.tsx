@@ -1,12 +1,10 @@
-import { AktionsKnopf, AnschriftFelder, Feld, Formular } from "@/components/formular";
+import { AktionsKnopf, AnschriftFelder, Auswahl, Feld, Formular } from "@/components/formular";
 import { Seitenkopf } from "@/components/seitenkopf";
 import {
+  kasseSpeichern,
+  kasseTrennen,
   praxisSpeichern,
   sitzungsartSpeichern,
-  sumupDemo,
-  sumupSpeichern,
-  sumupTrennen,
-  terminalKoppeln,
 } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
 import { Sicherheit } from "./sicherheit";
@@ -18,7 +16,7 @@ export default async function Einstellungen() {
     lumiva.praxis.sitzungsarten(),
   ]);
   const inhaber = e.rolle === "inhaber";
-  const sumup = inhaber ? await lumiva.zahlungen.einstellungen() : null;
+  const kasse = inhaber ? await lumiva.zahlungen.einstellungen() : null;
   return (
     <div className="flex max-w-3xl flex-col gap-6">
       <Seitenkopf
@@ -143,102 +141,74 @@ export default async function Einstellungen() {
           </Formular>
         </fieldset>
       </section>
-      {sumup && (
+      {kasse && (
         <section className="karte flex flex-col gap-4">
-          <h2 className="karten-titel">Kartenzahlung mit SumUp</h2>
+          <h2 className="karten-titel">Registrierkasse helloCash</h2>
           <p className="text-muted text-sm">
-            Patienten zahlen am SumUp-Terminal oder über den QR-Code auf der Honorarnote. An SumUp
-            gehen nur Betrag und Nummer der Honorarnote. Händlercode und API-Schlüssel findest du im
-            SumUp-Dashboard unter Einstellungen → Entwickler. Zum Testen eignet sich ein
-            Sandbox-Konto.
+            Beim Kassieren bucht LUMIVA einen signierten Beleg in helloCash
+            (Registrierkassenpflicht, § 131b BAO) und vermerkt die Zahlung. An helloCash gehen nur
+            Betrag, Datum und Nummer der Honorarnote, nie Namen oder Diagnosen. Das API-Token legst
+            du im helloCash-Backoffice unter Einstellungen → helloCash API an, mit den
+            Berechtigungen invoices:write, employees:read und tax_rates:read.
           </p>
-          {sumup.demo && (
+          {kasse.testmodus && (
             <p className="rounded-lg bg-amber-100 px-3 py-2 text-amber-900 text-sm dark:bg-amber-950 dark:text-amber-200">
-              Demo-Modus: Terminal und QR-Zahlung werden nur simuliert, es fließt kein Geld. Für
-              echte Zahlungen unten die Daten deines SumUp-Kontos eintragen.
+              Testmodus: Belege werden als Test gebucht und zählen nicht als Umsatz.
             </p>
           )}
-          {!sumup.demo && sumup.demoErlaubt && (
-            <div className="flex flex-wrap items-center gap-3">
-              <AktionsKnopf aktion={sumupDemo} felder={{}} text="Demo ohne SumUp-Konto" />
-              <span className="text-muted text-sm">
-                Zum Vorführen: simuliert Terminal und QR-Zahlung.
-              </span>
-            </div>
-          )}
-          <Formular aktion={sumupSpeichern} knopf="Speichern">
+          <Formular aktion={kasseSpeichern} knopf="Speichern und prüfen">
+            <Feld
+              name="token"
+              label="API-Token"
+              typ="password"
+              autoComplete="off"
+              pflicht={!kasse.eingerichtet}
+              hinweis={
+                kasse.eingerichtet ? "Gespeichert. Leer lassen, um es zu behalten." : undefined
+              }
+            />
             <div className="grid gap-4 sm:grid-cols-2">
-              <Feld
-                name="haendlerCode"
-                label="Händlercode"
-                pflicht
-                wert={sumup.demo ? "" : sumup.haendlerCode}
-              />
-              <Feld
-                name="apiSchluessel"
-                label="API-Schlüssel"
-                typ="password"
-                autoComplete="off"
-                pflicht={!sumup.apiSchluesselGesetzt || sumup.demo}
-                hinweis={
-                  sumup.apiSchluesselGesetzt
-                    ? "Gespeichert. Leer lassen, um ihn zu behalten."
-                    : undefined
-                }
-              />
-            </div>
-            <p className="text-muted text-sm">
-              Nur für das Terminal (SumUp Solo): Affiliate-Key und App-ID aus dem SumUp-Dashboard.
-            </p>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Feld name="affiliateAppId" label="App-ID" wert={sumup.affiliateAppId} />
-              <Feld
-                name="affiliateSchluessel"
-                label="Affiliate-Key"
-                typ="password"
-                autoComplete="off"
-                hinweis={
-                  sumup.affiliateSchluesselGesetzt
-                    ? "Gespeichert. Leer lassen, um ihn zu behalten."
-                    : undefined
-                }
-              />
-            </div>
-          </Formular>
-          {sumup.apiSchluesselGesetzt && (
-            <>
-              <h3 className="font-medium">Terminal</h3>
-              <p className="text-muted text-sm">
-                {sumup.terminalName
-                  ? `Gekoppelt: ${sumup.terminalName}. Mit einem neuen Code koppelst du ein anderes Terminal.`
-                  : "Am Solo: Verbindungen → API → Verbinden. Den angezeigten Code hier eingeben."}
-              </p>
-              <Formular
-                aktion={terminalKoppeln}
-                knopf="Terminal koppeln"
-                knopfKlasse="knopf-zweit"
-                className="flex flex-wrap items-end gap-2"
-                zuruecksetzen
-              >
-                <label className="etikett w-40">
-                  Code
-                  <input name="code" className="eingabe" required autoComplete="off" />
-                </label>
-                <label className="etikett min-w-40 flex-1">
-                  Name
-                  <input name="name" className="eingabe" placeholder="z. B. Empfang" />
-                </label>
-              </Formular>
-              <div>
-                <AktionsKnopf
-                  aktion={sumupTrennen}
-                  felder={{}}
-                  text="SumUp trennen"
-                  klasse="knopf-gefahr"
-                  bestaetigen="SumUp trennen? Schlüssel und Terminal werden aus LUMIVA entfernt."
+              {kasse.mitarbeiter.length > 0 ? (
+                <Auswahl
+                  name="kassierId"
+                  label="Kassier"
+                  wert={kasse.kassierId ? String(kasse.kassierId) : ""}
+                  optionen={[
+                    { wert: "", text: "Standard von helloCash" },
+                    ...kasse.mitarbeiter.map((m) => ({ wert: String(m.id), text: m.name })),
+                  ]}
                 />
-              </div>
-            </>
+              ) : (
+                <input type="hidden" name="kassierId" value={kasse.kassierId ?? ""} />
+              )}
+              <Feld
+                name="steuersatz"
+                label="Steuersatz in %"
+                typ="number"
+                wert={kasse.steuersatz}
+                hinweis="0 %: Psychotherapie ist umsatzsteuerfrei (§ 6 Abs. 1 Z 19 UStG). Der Satz muss in helloCash aktiv sein."
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="testmodus"
+                defaultChecked={kasse.testmodus}
+                className="size-4 accent-akzent"
+              />
+              Testmodus (Belege zählen nicht als Umsatz)
+            </label>
+          </Formular>
+          {kasse.eingerichtet && (
+            <div>
+              <AktionsKnopf
+                aktion={kasseTrennen}
+                felder={{}}
+                text="helloCash trennen"
+                klasse="knopf-gefahr"
+                bestaetigen="helloCash trennen? Das Token wird aus LUMIVA entfernt. Gebuchte Belege bleiben in helloCash."
+              />
+            </div>
           )}
         </section>
       )}

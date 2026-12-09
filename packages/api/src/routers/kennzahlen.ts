@@ -80,7 +80,7 @@ export async function kennzahlenBerechnen(ctx: Ctx, art: KennzahlenZeitraum, jet
       .from(schema.honorarnoten)
       .innerJoin(schema.patienten, eq(schema.patienten.id, schema.honorarnoten.patientId))
       .where(and(sichtbar, isNull(schema.honorarnoten.storniertAm))),
-    // Kartenzahlungen einzelner Sitzungen und ganzer Honorarnoten, jeweils sichtbar über den Patienten.
+    // Kassierte Zahlungen einzelner Sitzungen und ganzer Honorarnoten, jeweils sichtbar über den Patienten.
     ctx.db
       .select({ betragCent: schema.zahlungen.betragCent })
       .from(schema.zahlungen)
@@ -189,7 +189,7 @@ export async function kennzahlenBerechnen(ctx: Ctx, art: KennzahlenZeitraum, jet
   const bezahltImZeitraum = alle.filter(
     (n) => n.bezahltAm && n.bezahltAm >= zeitraum.von && n.bezahltAm < zeitraum.bis,
   );
-  // Bei bezahlten Noten ist der Rest nach Kartenzahlungen das, was überwiesen oder bar bezahlt wurde.
+  // Bei bezahlten Noten ist der Rest nach kassierten Zahlungen das, was überwiesen oder bar bezahlt wurde.
   const [offenJe, restJe] = await Promise.all([
     offenJeNote(ctx.db, ctx.praxis.id, unbezahlt),
     offenJeNote(ctx.db, ctx.praxis.id, bezahltImZeitraum),
@@ -219,7 +219,7 @@ export async function kennzahlenBerechnen(ctx: Ctx, art: KennzahlenZeitraum, jet
         anzahl: ausgestellt.length,
         summeCent: summe(ausgestellt.map((n) => n.summeCent)),
       },
-      /** Zahlungseingang im Zeitraum: Karte (SumUp) und als bezahlt vermerkte Reste. */
+      /** Zahlungseingang im Zeitraum: kassiert (Registrierkasse) und als bezahlt vermerkte Reste. */
       eingangCent: karteCent + sonstigCent,
       karteCent,
       offen: { anzahl: unbezahlt.length, summeCent: summe(offenJe.values()) },

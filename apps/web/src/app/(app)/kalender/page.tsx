@@ -1,9 +1,9 @@
 import { tageAddieren, wienDatum, wienZuDate, wochenBeginn } from "@lumiva/domain";
 import Link from "next/link";
 import { AktionsKnopf, Auswahl, Feld, Formular } from "@/components/formular";
+import { KassierenKnopf } from "@/components/kassieren";
 import { BezahltAbzeichen } from "@/components/noten-status";
 import { Seitenkopf } from "@/components/seitenkopf";
-import { KassierenKnopf } from "@/components/sumup-zahlung";
 import { Zeichen } from "@/components/zeichen";
 import { datumIso, euro, formatDatum, TERMIN_STATUS, uhrzeit } from "@/lib/format";
 import { terminAnlegen, terminLoeschen, terminStatus, terminVerschieben } from "@/server/aktionen";
@@ -33,7 +33,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
     typeof q.woche === "string" && /^\d{4}-\d{2}-\d{2}$/.test(q.woche) ? q.woche : heute,
   );
   const lumiva = await praxisApi();
-  const [termine, patienten, arten, sumup, frei, kommende] = await Promise.all([
+  const [termine, patienten, arten, zahlung, frei, kommende] = await Promise.all([
     lumiva.termine.zeitraum({
       von: wienZuDate(woche, "00:00"),
       bis: wienZuDate(tageAddieren(woche, 7), "00:00"),
@@ -320,7 +320,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                 </span>
                 {gewaehlt.bezahltAm && <BezahltAbzeichen am={formatDatum(gewaehlt.bezahltAm)} />}
               </div>
-              {sumup.terminal && gewaehlt.kassieren && (
+              {zahlung.kasse && gewaehlt.kassieren && (
                 <KassierenKnopf terminId={gewaehlt.id} {...gewaehlt.kassieren} />
               )}
               {/* Bezahlte Sitzungen bleiben, wie sie sind; sonst stimmt die Zahlung nicht mehr. */}

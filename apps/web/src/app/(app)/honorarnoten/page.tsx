@@ -1,9 +1,9 @@
 import { wienDatum } from "@lumiva/domain";
 import Link from "next/link";
 import { AktionsKnopf, Formular } from "@/components/formular";
+import { Kassieren } from "@/components/kassieren";
 import { BezahltAbzeichen, NotenStatus } from "@/components/noten-status";
 import { Seitenkopf } from "@/components/seitenkopf";
-import { TerminalZahlung, ZahllinkKopieren } from "@/components/sumup-zahlung";
 import { Zeichen } from "@/components/zeichen";
 import { datumIso, euro, formatDatum } from "@/lib/format";
 import {
@@ -34,7 +34,7 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
   const filter: Filter =
     typeof status === "string" && status in FILTER ? (status as Filter) : "alle";
   const api = await praxisApi();
-  const [noten, abrechenbar, ich, sumup] = await Promise.all([
+  const [noten, abrechenbar, ich, zahlung] = await Promise.all([
     api.honorarnoten.liste(),
     api.honorarnoten.abrechenbar(),
     api.praxis.ich(),
@@ -217,7 +217,7 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
                       )}
                       {n.offenCent > 0 && n.offenCent < n.summeCent && (
                         <span className="ml-2 text-muted text-xs">
-                          teilweise mit Karte, offen {euro(n.offenCent)}
+                          teilweise bezahlt, offen {euro(n.offenCent)}
                         </span>
                       )}
                     </td>
@@ -233,11 +233,8 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
                             PDF
                           </a>
                         )}
-                        {!n.storniertAm && !n.bezahltAm && sumup.terminal && (
-                          <TerminalZahlung ziel={{ honorarnoteId: n.id }} />
-                        )}
-                        {!n.storniertAm && !n.bezahltAm && sumup.online && (
-                          <ZahllinkKopieren honorarnoteId={n.id} />
+                        {!n.storniertAm && !n.bezahltAm && zahlung.kasse && n.offenCent > 0 && (
+                          <Kassieren ziel={{ honorarnoteId: n.id }} betragCent={n.offenCent} />
                         )}
                         {!n.storniertAm &&
                           (n.bezahltAm ? (

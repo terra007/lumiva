@@ -103,7 +103,7 @@ export default async function Kennzahlen({ searchParams }: PageProps<"/kennzahle
         <Kennzahl
           titel="Zahlungseingang"
           wert={euro(u.eingangCent)}
-          unten={`davon ${euro(u.karteCent)} mit Karte`}
+          unten={`davon ${euro(u.karteCent)} kassiert`}
           href="/honorarnoten"
         />
         <Kennzahl

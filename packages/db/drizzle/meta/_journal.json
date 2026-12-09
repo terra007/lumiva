@@ -64,6 +64,20 @@
       "when": 1796836878945,
       "tag": "0008_zwei_faktor",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796843012443,
+      "tag": "0009_sumup_entfernen",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796843018027,
+      "tag": "0010_hellocash",
+      "breakpoints": true
     }
   ]
 }

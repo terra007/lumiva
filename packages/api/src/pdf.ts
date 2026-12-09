@@ -5,8 +5,7 @@ import {
   TRAEGER_NAME,
   UST_BEFREIUNGSVERMERK,
 } from "@lumiva/domain";
-import { PDFDocument, type PDFPage, rgb, StandardFonts } from "pdf-lib";
-import QRCode from "qrcode";
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 
 // Zeichen, die Helvetica (WinAnsi) zusätzlich zu Latin-1 darstellen kann.
 const WIN_ANSI_EXTRA = new Set("€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ");
@@ -36,10 +35,8 @@ export async function honorarnotePdf(
   vermerke: {
     bezahltAm: string | null;
     storniertAm: string | null;
-    /** Link zur Online-Zahlung (SumUp); erscheint als QR-Code, solange die Note offen ist. */
-    zahllink?: string | null;
-    /** Schon mit Karte bezahlte Beträge, etwa gleich nach jeder Sitzung am Terminal. */
-    kartenzahlungen?: { am: string; betragCent: number }[];
+    /** Schon kassierte Beträge, etwa gleich nach jeder Sitzung (Registrierkasse). */
+    zahlungen?: { am: string; betragCent: number; zahlungsart: string }[];
   },
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -168,17 +165,17 @@ export async function honorarnotePdf(
   rechtsbuendig(formatEuro(n.summeCent), rechts, { bold: true });
 
   // Zahlungsvermerk: Die ÖGK erstattet nur gegen die bezahlte Honorarnote
-  // (https://oegk.at/psyche), daher jede Kartenzahlung mit Datum und Betrag.
-  const karte = vermerke.kartenzahlungen ?? [];
-  const kartenSumme = karte.reduce((s, z) => s + z.betragCent, 0);
-  const offen = Math.max(0, n.summeCent - kartenSumme);
-  for (const z of karte) {
+  // (https://oegk.at/psyche), daher jede Zahlung mit Datum, Art und Betrag.
+  const gezahlt = vermerke.zahlungen ?? [];
+  const gezahltSumme = gezahlt.reduce((s, z) => s + z.betragCent, 0);
+  const offen = Math.max(0, n.summeCent - gezahltSumme);
+  for (const z of gezahlt) {
     platz(14);
     y -= 14;
-    text(`Bezahlt mit Karte am ${formatDatum(z.am)}`, links);
+    text(`Bezahlt am ${formatDatum(z.am)} (${z.zahlungsart})`, links);
     rechtsbuendig(formatEuro(z.betragCent), rechts);
   }
-  if (karte.length > 0 && !vermerke.bezahltAm && offen > 0) {
+  if (gezahlt.length > 0 && !vermerke.bezahltAm && offen > 0) {
     y -= 14;
     text("Noch offen", links, { bold: true });
     rechtsbuendig(formatEuro(offen), rechts, { bold: true });
@@ -189,7 +186,7 @@ export async function honorarnotePdf(
   if (n.praxis.iban && !vermerke.bezahltAm && offen > 0) {
     y -= 14;
     text(
-      `Bitte überweisen Sie ${karte.length > 0 ? formatEuro(offen) : "den Betrag"} auf IBAN ${n.praxis.iban}, Verwendungszweck ${n.nummer}.`,
+      `Bitte überweisen Sie ${gezahlt.length > 0 ? formatEuro(offen) : "den Betrag"} auf IBAN ${n.praxis.iban}, Verwendungszweck ${n.nummer}.`,
       links,
       { farbe: grau },
     );
@@ -221,34 +218,5 @@ export async function honorarnotePdf(
   y -= 12;
   rechtsbuendig("Unterschrift und Stempel", rechts, { groesse: 8 });
 
-  if (vermerke.zahllink && !vermerke.bezahltAm && !vermerke.storniertAm && offen > 0) {
-    const groesse = 72;
-    qrZeichnen(seite, vermerke.zahllink, links, 70, groesse);
-    y = 70 + groesse - 10;
-    text("Mit Karte bezahlen:", links + groesse + 10, { bold: true, groesse: 9 });
-    y -= 12;
-    text("QR-Code mit dem Handy scannen,", links + groesse + 10, { groesse: 8, farbe: grau });
-    y -= 10;
-    text("sicher bezahlen über SumUp.", links + groesse + 10, { groesse: 8, farbe: grau });
-  }
-
   return doc.save();
-}
-
-/** Zeichnet einen QR-Code als Vektorgrafik (scharf in jeder Druckgröße). */
-function qrZeichnen(seite: PDFPage, inhalt: string, x: number, y: number, groesse: number) {
-  const { modules } = QRCode.create(inhalt, { errorCorrectionLevel: "M" });
-  const modul = groesse / modules.size;
-  for (let zeile = 0; zeile < modules.size; zeile++) {
-    for (let spalte = 0; spalte < modules.size; spalte++) {
-      if (!modules.get(zeile, spalte)) continue;
-      seite.drawRectangle({
-        x: x + spalte * modul,
-        y: y + groesse - (zeile + 1) * modul,
-        width: modul,
-        height: modul,
-        color: rgb(0, 0, 0),
-      });
-    }
-  }
 }

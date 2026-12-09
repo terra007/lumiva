@@ -1,40 +1,38 @@
 import { schema } from "@lumiva/db";
-import { formatDatum, kassierbar, wienDatum } from "@lumiva/domain";
+import { formatDatum, formatHonorarnoteNummer, kassierbar, wienDatum } from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
 import { and, eq, gt } from "drizzle-orm";
 import { z } from "zod";
+import { HellocashFehler, hellocashClient, ZAHLUNGSARTEN } from "../hellocash";
 import { patientenFilter } from "../sichtbarkeit";
-import { SumupFehler, sumupClient } from "../sumup";
-import { DEMO_HAENDLERCODE, DEMO_TERMINAL, demoErlaubt } from "../sumup-demo";
 import { inhaberIn, inPraxis, router } from "../trpc";
 import { enc, protokollieren } from "../werkzeuge";
 import {
   bezahlteSitzungen,
+  type HellocashKonto,
+  hellocashKontoLaden,
+  kassieren,
   offenCent,
-  type SumupKonto,
-  sumupKontoLaden,
   termineAufNote,
-  webhookUrl,
-  zahllinkUrl,
-  zahlungAbgleichen,
-  zahlungsBeschreibung,
+  type Ziel,
 } from "../zahlungen";
 
 type Ctx = Parameters<typeof patientenFilter>[0];
 type PraxisCtx = Parameters<typeof protokollieren>[0];
 
-/** Fehler von SumUp als Meldung für die Oberfläche, ohne Antwortinhalt. */
-function alsTrpcFehler(e: unknown): never {
-  if (e instanceof SumupFehler) throw new TRPCError({ code: "BAD_GATEWAY", message: e.message });
+/** Fehler von helloCash als Meldung für die Oberfläche, ohne Antwortinhalt. */
+export function alsTrpcFehler(e: unknown): never {
+  if (e instanceof HellocashFehler)
+    throw new TRPCError({ code: "BAD_GATEWAY", message: e.message });
   throw e;
 }
 
-async function kontoPflicht(ctx: Ctx): Promise<SumupKonto> {
-  const konto = await sumupKontoLaden(ctx.db, ctx.praxis);
+async function kontoPflicht(ctx: Ctx): Promise<HellocashKonto> {
+  const konto = await hellocashKontoLaden(ctx.db, ctx.praxis);
   if (!konto) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: "SumUp ist noch nicht eingerichtet (Einstellungen).",
+      message: "Die Registrierkasse helloCash ist noch nicht eingerichtet (Einstellungen).",
     });
   }
   return konto;
@@ -101,291 +99,179 @@ async function offeneSitzung(ctx: Ctx & PraxisCtx, id: string, abschliessen: boo
   return { termin: t, betragCent };
 }
 
-/** Zahlung, deren Note oder Sitzung die Person sehen darf. */
-async function zahlungLaden(ctx: Ctx, id: string) {
-  const [zahlung] = await ctx.db
-    .select()
-    .from(schema.zahlungen)
-    .where(and(eq(schema.zahlungen.praxisId, ctx.praxis.id), eq(schema.zahlungen.id, id)));
-  let sichtbar = false;
-  if (zahlung?.terminId) {
-    const [t] = await ctx.db
-      .select({ id: schema.termine.id })
-      .from(schema.termine)
-      .innerJoin(schema.patienten, eq(schema.patienten.id, schema.termine.patientId))
-      .where(and(patientenFilter(ctx), eq(schema.termine.id, zahlung.terminId)));
-    sichtbar = Boolean(t);
-  } else if (zahlung?.honorarnoteId) {
-    const [n] = await ctx.db
-      .select({ id: schema.honorarnoten.id })
-      .from(schema.honorarnoten)
-      .innerJoin(schema.patienten, eq(schema.patienten.id, schema.honorarnoten.patientId))
-      .where(and(patientenFilter(ctx), eq(schema.honorarnoten.id, zahlung.honorarnoteId)));
-    sichtbar = Boolean(n);
-  }
-  if (!zahlung || !sichtbar)
-    throw new TRPCError({ code: "NOT_FOUND", message: "Zahlung nicht gefunden." });
-  return zahlung;
-}
-
-const geheim = z.string().trim().max(500);
+const geheim = z.string().trim().max(2000);
+const zahlungsart = z.enum(ZAHLUNGSARTEN);
 
 export const zahlungenRouter = router({
-  /** Was die Praxis anbieten kann; für Knöpfe und den QR-Code auf der Honorarnote. */
+  /** Ob die Praxis über helloCash kassieren kann; für die Knöpfe. */
   verfuegbar: inPraxis.query(async ({ ctx }) => {
-    const konto = await sumupKontoLaden(ctx.db, ctx.praxis);
-    return {
-      online: konto !== null,
-      terminal: Boolean(konto?.terminalId && konto.affiliate),
-      terminalName: konto?.terminalName ?? null,
-      demo: konto?.haendlerCode === DEMO_HAENDLERCODE,
-    };
+    const konto = await hellocashKontoLaden(ctx.db, ctx.praxis);
+    return { kasse: konto !== null, testmodus: konto?.testmodus ?? false };
   }),
 
+  /** Einstellungen für den Inhaber. Das Token verlässt den Server nie. */
   einstellungen: inhaberIn.query(async ({ ctx }) => {
-    const [k] = await ctx.db
-      .select()
-      .from(schema.sumupKonten)
-      .where(eq(schema.sumupKonten.praxisId, ctx.praxis.id));
-    // Schlüssel verlassen den Server nie, die Oberfläche erfährt nur, ob sie gesetzt sind.
+    const konto = await hellocashKontoLaden(ctx.db, ctx.praxis);
+    // Für die Auswahl des Kassiers; ist helloCash gerade nicht erreichbar, bleibt nur der gespeicherte.
+    const mitarbeiter = konto
+      ? await hellocashClient(konto.token)
+          .mitarbeiter()
+          .catch(() => [])
+      : [];
     return {
-      haendlerCode: k?.haendlerCode ?? "",
-      apiSchluesselGesetzt: Boolean(k?.apiSchluesselEnc),
-      affiliateAppId: k?.affiliateAppId ?? "",
-      affiliateSchluesselGesetzt: Boolean(k?.affiliateSchluesselEnc),
-      terminalName: k?.terminalName ?? null,
-      demo: k?.haendlerCode === DEMO_HAENDLERCODE,
-      demoErlaubt: demoErlaubt(),
+      eingerichtet: konto !== null,
+      kassierId: konto?.kassierId ?? null,
+      kassierName: konto?.kassierName ?? null,
+      steuersatz: konto?.steuersatz ?? 0,
+      testmodus: konto?.testmodus ?? false,
+      mitarbeiter,
     };
   }),
 
+  /** Prüft das Token bei helloCash (Mitarbeiter und Steuersätze) und speichert den Zugang. */
   speichern: inhaberIn
     .input(
       z.object({
-        haendlerCode: z
-          .string()
-          .trim()
-          .toUpperCase()
-          .regex(/^[A-Z0-9]{4,20}$/, "Händlercode prüfen"),
-        /** Leer: bisherigen Schlüssel behalten. */
-        apiSchluessel: geheim.optional(),
-        affiliateAppId: z.string().trim().max(200).optional(),
-        affiliateSchluessel: geheim.optional(),
+        /** Leer: bisheriges Token behalten. */
+        token: geheim.optional(),
+        kassierId: z.number().int().positive().nullable().default(null),
+        steuersatz: z.number().int().min(0).max(100).default(0),
+        testmodus: z.boolean().default(false),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      if (input.haendlerCode === DEMO_HAENDLERCODE)
+      const id = ctx.praxis.id;
+      const bisher = await hellocashKontoLaden(ctx.db, ctx.praxis);
+      const token = input.token || bisher?.token;
+      if (!token)
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Bitte das API-Token angeben." });
+      const client = hellocashClient(token);
+      const [mitarbeiter, steuersaetze] = await Promise.all([
+        client.mitarbeiter(),
+        client.steuersaetze(),
+      ]).catch(alsTrpcFehler);
+      if (!steuersaetze.includes(input.steuersatz))
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "Für die Demo den Demo-Knopf nutzen.",
+          message: `In helloCash ist kein Steuersatz von ${input.steuersatz} % aktiv. Bitte dort aktivieren.`,
         });
-      const [bisher] = await ctx.db
-        .select()
-        .from(schema.sumupKonten)
-        .where(eq(schema.sumupKonten.praxisId, ctx.praxis.id));
-      const id = ctx.praxis.id;
-      const apiSchluesselEnc = input.apiSchluessel
-        ? enc(ctx.praxis, "sumup_konten.api_schluessel", id, input.apiSchluessel)
-        : bisher?.apiSchluesselEnc;
-      if (!apiSchluesselEnc)
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Bitte den API-Schlüssel angeben." });
-      const affiliateSchluesselEnc = input.affiliateSchluessel
-        ? enc(ctx.praxis, "sumup_konten.affiliate_schluessel", id, input.affiliateSchluessel)
-        : (bisher?.affiliateSchluesselEnc ?? null);
-      // Anderes Händlerkonto: das gekoppelte Terminal gehört nicht mehr dazu.
-      const terminalBleibt = bisher?.haendlerCode === input.haendlerCode;
+      const kassier = input.kassierId
+        ? mitarbeiter.find((m) => m.id === input.kassierId)
+        : undefined;
+      if (input.kassierId && !kassier)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Diesen Kassier gibt es in helloCash nicht.",
+        });
       const werte = {
-        haendlerCode: input.haendlerCode,
-        apiSchluesselEnc,
-        affiliateAppId: input.affiliateAppId || null,
-        affiliateSchluesselEnc,
-        terminalId: terminalBleibt ? (bisher?.terminalId ?? null) : null,
-        terminalName: terminalBleibt ? (bisher?.terminalName ?? null) : null,
+        apiTokenEnc: enc(ctx.praxis, "hellocash_konten.api_token", id, token),
+        kassierId: kassier?.id ?? null,
+        kassierName: kassier?.name ?? null,
+        steuersatz: input.steuersatz,
+        testmodus: input.testmodus,
         geaendertAm: new Date(),
       };
       await ctx.db
-        .insert(schema.sumupKonten)
+        .insert(schema.hellocashKonten)
         .values({ praxisId: id, ...werte })
-        .onConflictDoUpdate({ target: schema.sumupKonten.praxisId, set: werte });
-      await protokollieren(ctx, "sumup_eingerichtet", "praxis", id, {
-        apiSchluesselNeu: Boolean(input.apiSchluessel),
+        .onConflictDoUpdate({ target: schema.hellocashKonten.praxisId, set: werte });
+      await protokollieren(ctx, "hellocash_eingerichtet", "praxis", id, {
+        tokenNeu: Boolean(input.token),
+        testmodus: input.testmodus,
       });
     }),
 
-  /** Demo ohne SumUp-Konto: simuliertes Händlerkonto mit gekoppeltem Terminal. */
-  demoEinschalten: inhaberIn.mutation(async ({ ctx }) => {
-    if (!demoErlaubt())
-      throw new TRPCError({ code: "FORBIDDEN", message: "Der Demo-Modus ist hier ausgeschaltet." });
-    const id = ctx.praxis.id;
-    const werte = {
-      haendlerCode: DEMO_HAENDLERCODE,
-      apiSchluesselEnc: enc(ctx.praxis, "sumup_konten.api_schluessel", id, "demo"),
-      affiliateAppId: "demo",
-      affiliateSchluesselEnc: enc(ctx.praxis, "sumup_konten.affiliate_schluessel", id, "demo"),
-      terminalId: DEMO_TERMINAL.id,
-      terminalName: DEMO_TERMINAL.name,
-      geaendertAm: new Date(),
-    };
-    await ctx.db
-      .insert(schema.sumupKonten)
-      .values({ praxisId: id, ...werte })
-      .onConflictDoUpdate({ target: schema.sumupKonten.praxisId, set: werte });
-    await protokollieren(ctx, "sumup_demo", "praxis", id);
-  }),
-
   trennen: inhaberIn.mutation(async ({ ctx }) => {
-    await ctx.db.delete(schema.sumupKonten).where(eq(schema.sumupKonten.praxisId, ctx.praxis.id));
-    await protokollieren(ctx, "sumup_getrennt", "praxis", ctx.praxis.id);
-  }),
-
-  /** Koppelt den Solo mit dem Code, den er unter Verbindungen → API → Verbinden anzeigt. */
-  terminalKoppeln: inhaberIn
-    .input(
-      z.object({
-        code: z
-          .string()
-          .trim()
-          .toUpperCase()
-          .regex(/^[A-Z0-9]{8,9}$/, "Der Code hat 8 oder 9 Zeichen"),
-        name: z.string().trim().min(1).max(60).default("Praxis"),
-      }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const konto = await kontoPflicht(ctx);
-      const terminal = await sumupClient(konto)
-        .terminalKoppeln(input.code, input.name)
-        .catch(alsTrpcFehler);
-      await ctx.db
-        .update(schema.sumupKonten)
-        .set({ terminalId: terminal.id, terminalName: terminal.name, geaendertAm: new Date() })
-        .where(eq(schema.sumupKonten.praxisId, ctx.praxis.id));
-      await protokollieren(ctx, "terminal_gekoppelt", "praxis", ctx.praxis.id);
-      return { name: terminal.name };
-    }),
-
-  /** Adresse für Link und QR-Code. Enthält nur die ID der Note und eine Prüfsumme. */
-  link: inPraxis.input(z.object({ honorarnoteId: z.uuid() })).query(async ({ ctx, input }) => {
-    const note = await offeneNote(ctx, input.honorarnoteId);
-    await kontoPflicht(ctx);
-    return { url: zahllinkUrl(ctx.praxis.schluessel, note.id) };
+    await ctx.db
+      .delete(schema.hellocashKonten)
+      .where(eq(schema.hellocashKonten.praxisId, ctx.praxis.id));
+    await protokollieren(ctx, "hellocash_getrennt", "praxis", ctx.praxis.id);
   }),
 
   /**
-   * Schickt den Betrag an den Solo, entweder für eine Sitzung gleich danach oder für den offenen
-   * Rest einer Honorarnote. Ob bezahlt wurde, meldet danach `status`.
+   * Kassiert eine Sitzung gleich danach oder den offenen Rest einer Honorarnote: bucht den Beleg
+   * in helloCash und vermerkt die Zahlung. Die Karte zieht die Praxis selbst am Terminal durch.
    */
-  terminalStarten: inPraxis
+  kassieren: inPraxis
     .input(
       z.union([
-        z.object({ terminId: z.uuid(), abschliessen: z.boolean().default(false) }),
-        z.object({ honorarnoteId: z.uuid() }),
+        z.object({
+          terminId: z.uuid(),
+          abschliessen: z.boolean().default(false),
+          zahlungsart,
+        }),
+        z.object({ honorarnoteId: z.uuid(), zahlungsart }),
       ]),
     )
     .mutation(async ({ ctx, input }) => {
-      // Zuerst prüfen, damit „Erledigt · kassieren“ ohne Terminal nichts am Termin ändert.
+      // Zuerst prüfen, damit „Erledigt · kassieren“ ohne Kasse nichts am Termin ändert.
       const konto = await kontoPflicht(ctx);
-      if (!konto.terminalId || !konto.affiliate) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: "Kein Terminal gekoppelt oder Affiliate-Key fehlt (Einstellungen).",
-        });
-      }
-      const terminalId = konto.terminalId;
-      let ziel: { honorarnoteId: string | null; terminId: string | null };
+      let ziel: Ziel;
       let betragCent: number;
-      let beschreibung: string;
+      let bezeichnung: string;
+      let text: string;
       if ("terminId" in input) {
         const s = await offeneSitzung(ctx, input.terminId, input.abschliessen);
+        const datum = formatDatum(wienDatum(s.termin.beginn));
         ziel = { honorarnoteId: null, terminId: s.termin.id };
         betragCent = s.betragCent;
-        // Für SumUp nur das Datum, nichts über die Behandlung.
-        beschreibung = `Honorar ${formatDatum(wienDatum(s.termin.beginn))}`;
+        // Auf dem Beleg nur das Datum, nichts über Person oder Behandlung.
+        bezeichnung = `Honorar Sitzung ${datum}`;
+        text = `Sitzung vom ${datum}`;
       } else {
         const note = await offeneNote(ctx, input.honorarnoteId);
+        const nummer = formatHonorarnoteNummer(note.jahr, note.laufendeNummer);
         ziel = { honorarnoteId: note.id, terminId: null };
         betragCent = await offenCent(ctx.db, note);
-        beschreibung = zahlungsBeschreibung(note.jahr, note.laufendeNummer);
+        bezeichnung = `Honorar lt. Honorarnote ${nummer}`;
+        text = `Honorarnote ${nummer}`;
         if (betragCent === 0)
           throw new TRPCError({
             code: "CONFLICT",
             message: "Die Honorarnote ist bereits bezahlt.",
           });
       }
-      // Doppelklick: Läuft schon eine Terminal-Zahlung dafür, diese zurückgeben.
-      const demo = konto.haendlerCode === DEMO_HAENDLERCODE;
+      // Doppelklick: Wird gerade dafür gebucht, nicht noch einmal.
       const [laeuft] = await ctx.db
-        .select({ id: schema.zahlungen.id, betragCent: schema.zahlungen.betragCent })
+        .select({ id: schema.zahlungen.id })
         .from(schema.zahlungen)
         .where(
           and(
             eq(schema.zahlungen.praxisId, ctx.praxis.id),
-            ziel.terminId
+            ziel.honorarnoteId === null
               ? eq(schema.zahlungen.terminId, ziel.terminId)
-              : eq(schema.zahlungen.honorarnoteId, ziel.honorarnoteId ?? ""),
-            eq(schema.zahlungen.art, "terminal"),
+              : eq(schema.zahlungen.honorarnoteId, ziel.honorarnoteId),
             eq(schema.zahlungen.status, "offen"),
-            gt(schema.zahlungen.erstelltAm, new Date(Date.now() - 2 * 60_000)),
+            gt(schema.zahlungen.erstelltAm, new Date(Date.now() - 60_000)),
           ),
         );
-      if (laeuft) return { zahlungId: laeuft.id, betragCent: laeuft.betragCent, demo };
+      if (laeuft)
+        throw new TRPCError({ code: "CONFLICT", message: "Wird gerade kassiert, einen Moment." });
 
-      const [zahlung] = await ctx.db
-        .insert(schema.zahlungen)
-        .values({ praxisId: ctx.praxis.id, ...ziel, art: "terminal", betragCent })
-        .returning({ id: schema.zahlungen.id });
-      if (!zahlung) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      try {
-        const antwort = await sumupClient(konto).terminalZahlung({
-          terminalId,
-          betragCent,
-          beschreibung,
-          webhookUrl: webhookUrl(zahlung.id),
-        });
-        await ctx.db
-          .update(schema.zahlungen)
-          .set({ anbieterId: antwort.data.client_transaction_id })
-          .where(eq(schema.zahlungen.id, zahlung.id));
-      } catch (e) {
-        await ctx.db
-          .update(schema.zahlungen)
-          .set({ status: "fehlgeschlagen", abgeschlossenAm: new Date() })
-          .where(eq(schema.zahlungen.id, zahlung.id));
-        alsTrpcFehler(e);
-      }
+      const { zahlungId, beleg } = await kassieren({
+        db: ctx.db,
+        praxisId: ctx.praxis.id,
+        konto,
+        ziel,
+        betragCent,
+        zahlungsart: input.zahlungsart,
+        bezeichnung,
+        text,
+      }).catch(alsTrpcFehler);
       await protokollieren(
         ctx,
-        "zahlung_gestartet",
+        "kassiert",
         ziel.terminId ? "termin" : "honorarnote",
         ziel.terminId ?? ziel.honorarnoteId,
-        { zahlung: zahlung.id, art: "terminal", betragCent },
+        { zahlung: zahlungId, betragCent, zahlungsart: input.zahlungsart, test: konto.testmodus },
       );
-      return { zahlungId: zahlung.id, betragCent, demo };
-    }),
-
-  /** Stand einer Zahlung; fragt bei SumUp nach, solange sie offen ist (falls kein Webhook ankommt). */
-  status: inPraxis.input(z.object({ zahlungId: z.uuid() })).query(async ({ ctx, input }) => {
-    const zahlung = await zahlungLaden(ctx, input.zahlungId);
-    if (zahlung.status !== "offen") return { status: zahlung.status };
-    const konto = await kontoPflicht(ctx);
-    const status = await zahlungAbgleichen(ctx.db, konto, zahlung).catch(alsTrpcFehler);
-    return { status };
-  }),
-
-  terminalAbbrechen: inPraxis
-    .input(z.object({ zahlungId: z.uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      const zahlung = await zahlungLaden(ctx, input.zahlungId);
-      if (zahlung.status !== "offen" || zahlung.art !== "terminal") return;
-      const konto = await kontoPflicht(ctx);
-      if (konto.terminalId)
-        await sumupClient(konto).terminalAbbrechen(konto.terminalId).catch(alsTrpcFehler);
-      // Das Ergebnis (meist „fehlgeschlagen“) kommt wie jede Zahlung über Webhook oder `status`.
-      await protokollieren(
-        ctx,
-        "zahlung_abbruch_angefordert",
-        zahlung.terminId ? "termin" : "honorarnote",
-        zahlung.terminId ?? zahlung.honorarnoteId,
-        { zahlung: zahlung.id },
-      );
+      return {
+        betragCent,
+        zahlungsart: input.zahlungsart,
+        belegNummer: beleg.nummer,
+        link: beleg.link,
+        qr: beleg.qr,
+        test: konto.testmodus,
+      };
     }),
 });

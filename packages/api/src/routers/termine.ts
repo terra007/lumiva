@@ -46,9 +46,9 @@ export async function termineImZeitraum(
     const bezahltAm = bezahlt.get(termin.id)?.am ?? null;
     return {
       ...termin,
-      /** Mit Karte bezahlt (Wiener Datum), etwa gleich nach der Sitzung am Terminal. */
+      /** Kassiert (Wiener Datum), etwa gleich nach der Sitzung. */
       bezahltAm,
-      /** Was sich jetzt am Terminal kassieren lässt (Betrag, vorher erledigt vermerken). */
+      /** Was sich jetzt kassieren lässt (Betrag, vorher erledigt vermerken). */
       kassieren: kassierbar(
         { ...termin, bezahlt: bezahltAm !== null, abgerechnet: aufNote.has(termin.id) },
         jetzt,
@@ -235,8 +235,7 @@ export const termineRouter = router({
         if (zahlung) {
           throw new TRPCError({
             code: "CONFLICT",
-            message:
-              "Für den Termin gab es schon eine Kartenzahlung. Bitte als abgesagt markieren.",
+            message: "Der Termin ist schon kassiert. Bitte als abgesagt markieren.",
           });
         }
         await ctx.db.delete(schema.termine).where(eq(schema.termine.id, termin.id));

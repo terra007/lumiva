@@ -265,36 +265,41 @@ export const honorarnotePositionen = pgTable(
   ],
 );
 
-export const zahlungArt = pgEnum("zahlung_art", ["terminal", "online"]);
+/** terminal und online: alte Zahlungen über SumUp (bis 12/2026). kasse: Beleg in helloCash. */
+export const zahlungArt = pgEnum("zahlung_art", ["terminal", "online", "kasse"]);
 export const zahlungStatus = pgEnum("zahlung_status", [
   "offen",
   "bezahlt",
   "fehlgeschlagen",
   "abgebrochen",
+  /** Beleg in helloCash storniert, z. B. mit der Storno der Honorarnote. */
+  "storniert",
 ]);
 
 /**
- * Zugang der Praxis zu SumUp. Der API-Schlüssel ist kein Gesundheitsdatum, aber ein Geheimnis
- * und liegt deshalb ebenso verschlüsselt in der Datenbank.
+ * Zugang der Praxis zur Registrierkasse helloCash (https://myhellocash.com/docs/api).
+ * Das API-Token ist kein Gesundheitsdatum, aber ein Geheimnis und liegt deshalb verschlüsselt.
  */
-export const sumupKonten = pgTable("sumup_konten", {
+export const hellocashKonten = pgTable("hellocash_konten", {
   praxisId: uuid()
     .primaryKey()
     .references(() => praxen.id),
-  haendlerCode: text().notNull(),
-  apiSchluesselEnc: text().notNull(),
-  /** Für Zahlungen am Terminal (Cloud API): Affiliate-Key und App-ID aus dem SumUp-Dashboard. */
-  affiliateAppId: text(),
-  affiliateSchluesselEnc: text(),
-  terminalId: text(),
-  terminalName: text(),
+  apiTokenEnc: text().notNull(),
+  /** Mitarbeiter in helloCash, auf den LUMIVA bucht (cashier_id). */
+  kassierId: integer(),
+  kassierName: text(),
+  /** Umsatzsteuersatz der Belege in Prozent; Psychotherapie ist steuerfrei (§ 6 Abs. 1 Z 19 UStG). */
+  steuersatz: integer().notNull().default(0),
+  /** Belege als Test buchen (test_mode), sie zählen nicht als Umsatz. */
+  testmodus: boolean().notNull().default(false),
   geaendertAm: timestamp({ withTimezone: true }).notNull().defaultNow(),
 });
 
 /**
- * Zahlungsversuche über SumUp: gleich nach einer Sitzung (terminId) oder für eine Honorarnote
- * (honorarnoteId). An SumUp gehen nur Betrag und Nummer bzw. Datum, nie Name oder Diagnose.
- * Der Betrag ist eine Kopie zum Zeitpunkt des Versuchs.
+ * Zahlungen: gleich nach einer Sitzung (terminId) oder für eine Honorarnote (honorarnoteId).
+ * Neu als Beleg der Registrierkasse helloCash (art „kasse“), früher über SumUp.
+ * An helloCash gehen nur Betrag, Datum bzw. Nummer der Note, nie Name oder Diagnose.
+ * Der Betrag ist eine Kopie zum Zeitpunkt der Zahlung.
  */
 export const zahlungen = pgTable(
   "zahlungen",
@@ -309,9 +314,14 @@ export const zahlungen = pgTable(
     art: zahlungArt().notNull(),
     status: zahlungStatus().notNull().default("offen"),
     betragCent: integer().notNull(),
-    /** Terminal: client_transaction_id; online: ID des Checkouts bei SumUp. */
+    /** Bar, Bankomat oder Kreditkarte, wie auf dem Beleg. */
+    zahlungsart: text(),
+    /** helloCash: ID, Nummer und digitaler Beleg (Link gilt 13 Wochen). */
+    belegId: integer(),
+    belegNummer: text(),
+    belegLink: text(),
+    /** Nur alte SumUp-Zahlungen: Transaktion bzw. Checkout bei SumUp. */
     anbieterId: text(),
-    /** Online: Adresse der Zahlungsseite von SumUp, gültig rund 30 Minuten. */
     zahlseiteUrl: text(),
     transaktionCode: text(),
     erstelltAm: erstelltAm(),

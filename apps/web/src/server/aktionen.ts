@@ -1,5 +1,5 @@
 "use server";
-import { nutzerMeldung } from "@lumiva/api";
+import { nutzerMeldung, type Zahlungsart } from "@lumiva/api";
 import { wienZuDate } from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
 import { revalidatePath } from "next/cache";
@@ -263,82 +263,49 @@ export async function honorarnoteStornieren(_: Ergebnis, d: FormData): Promise<E
   return ausfuehren(async () => (await api()).honorarnoten.stornieren({ id: s(d, "id") }));
 }
 
-// Zahlungen (SumUp)
+// Zahlungen (Registrierkasse helloCash)
 
-export async function sumupSpeichern(_: Ergebnis, d: FormData): Promise<Ergebnis> {
+export async function kasseSpeichern(_: Ergebnis, d: FormData): Promise<Ergebnis> {
+  const kassier = s(d, "kassierId");
   return ausfuehren(async () =>
     (await api()).zahlungen.speichern({
-      haendlerCode: s(d, "haendlerCode"),
-      apiSchluessel: optional(d, "apiSchluessel"),
-      affiliateAppId: s(d, "affiliateAppId"),
-      affiliateSchluessel: optional(d, "affiliateSchluessel"),
+      token: optional(d, "token"),
+      kassierId: kassier ? Number(kassier) : null,
+      steuersatz: Number(s(d, "steuersatz") || "0"),
+      testmodus: d.get("testmodus") === "on",
     }),
   );
 }
 
-export async function sumupDemo(_: Ergebnis): Promise<Ergebnis> {
-  return ausfuehren(async () => (await api()).zahlungen.demoEinschalten());
-}
-
-export async function sumupTrennen(_: Ergebnis): Promise<Ergebnis> {
+export async function kasseTrennen(_: Ergebnis): Promise<Ergebnis> {
   return ausfuehren(async () => (await api()).zahlungen.trennen());
 }
 
-export async function terminalKoppeln(_: Ergebnis, d: FormData): Promise<Ergebnis> {
-  return ausfuehren(async () =>
-    (await api()).zahlungen.terminalKoppeln({
-      code: s(d, "code"),
-      name: optional(d, "name"),
-    }),
-  );
-}
+export type KassierZiel = { honorarnoteId: string } | { terminId: string; abschliessen?: boolean };
 
-type ZahlungsStand = {
-  zahlungId?: string;
-  status?: string;
+export type KassierErgebnis = {
   fehler?: string;
-  /** Beim Start: Betrag am Terminal und ob es das Demo-Terminal ist. */
   betragCent?: number;
-  demo?: boolean;
+  zahlungsart?: string;
+  belegNummer?: string | null;
+  link?: string | null;
+  qr?: string | null;
+  test?: boolean;
 };
 
-/** Für die Terminal-Zahlung: liefert Daten statt eines Formular-Ergebnisses. */
-async function abfragen(fn: () => Promise<ZahlungsStand>): Promise<ZahlungsStand> {
+/**
+ * Bucht den Beleg in helloCash. Kein revalidatePath: Das Fenster mit dem Beleg soll stehen
+ * bleiben; die Oberfläche lädt beim Schließen selbst neu (router.refresh).
+ */
+export async function kassieren(
+  ziel: KassierZiel,
+  zahlungsart: Zahlungsart,
+): Promise<KassierErgebnis> {
   try {
-    return await fn();
+    return await (await api()).zahlungen.kassieren({ ...ziel, zahlungsart });
   } catch (e) {
     unstable_rethrow(e);
     return { fehler: fehlertext(e) ?? "Etwas ist schiefgelaufen. Bitte versuche es erneut." };
-  }
-}
-
-export type ZahlungsZiel = { honorarnoteId: string } | { terminId: string; abschliessen?: boolean };
-
-export async function terminalZahlungStarten(ziel: ZahlungsZiel): Promise<ZahlungsStand> {
-  // Kein revalidatePath hier: Das würde den Knopf samt Terminal-Fenster neu aufbauen.
-  // Die Oberfläche lädt nach Ende der Zahlung selbst neu (router.refresh).
-  return abfragen(async () => (await api()).zahlungen.terminalStarten(ziel));
-}
-
-export async function zahlungStatus(zahlungId: string): Promise<ZahlungsStand> {
-  return abfragen(async () => (await api()).zahlungen.status({ zahlungId }));
-}
-
-export async function terminalZahlungAbbrechen(zahlungId: string): Promise<ZahlungsStand> {
-  return abfragen(async () => {
-    await (await api()).zahlungen.terminalAbbrechen({ zahlungId });
-    return {};
-  });
-}
-
-export async function zahllinkHolen(
-  honorarnoteId: string,
-): Promise<{ url?: string; fehler?: string }> {
-  try {
-    return await (await api()).zahlungen.link({ honorarnoteId });
-  } catch (e) {
-    unstable_rethrow(e);
-    return { fehler: fehlertext(e) ?? "Etwas ist schiefgelaufen." };
   }
 }
 

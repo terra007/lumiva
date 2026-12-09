@@ -2,57 +2,60 @@ import { type Datenbank, datenbankVerbinden, schema } from "@lumiva/db";
 import { neuerSchluessel } from "@lumiva/db/crypto";
 import { wienDatum } from "@lumiva/domain";
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  createCaller,
-  demoCheckoutBezahlen,
-  onlineZahlungStarten,
-  sumupWebhook,
-  zahlseiteLaden,
-} from "./index";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { centZuEuro } from "./hellocash";
+import { createCaller } from "./index";
 import { kontextErstellen } from "./kontext";
-import { centZuEuro } from "./sumup";
 
 let db: Datenbank;
 const hauptschluessel = neuerSchluessel();
 
-/** Nachgebaute SumUp-API: merkt sich Anfragen und antwortet wie die echte (laut Doku). */
-const sumup = {
+/** Nachgebaute helloCash-API v2: merkt sich Anfragen und antwortet wie die echte (laut Doku). */
+const hellocash = {
   anfragen: [] as { methode: string; pfad: string; body: unknown; auth: string | null }[],
-  checkouts: new Map<string, { status: string; amount: number }>(),
-  transaktionen: new Map<string, { status: string; amount: number }>(),
-  zaehler: 0,
+  /** Nächste Antwort auf POST /invoices ersetzen, z. B. durch einen Fehler. */
+  stoerung: null as null | "netz" | "steuersatz",
+  naechsteId: 500,
 };
 
-async function sumupAttrappe(eingabe: string | URL | Request, init?: RequestInit) {
+async function hellocashAttrappe(eingabe: string | URL | Request, init?: RequestInit) {
   const url = new URL(String(eingabe));
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;
   const auth = new Headers(init?.headers).get("authorization");
-  sumup.anfragen.push({ methode: init?.method ?? "GET", pfad: url.pathname, body, auth });
+  const methode = init?.method ?? "GET";
+  hellocash.anfragen.push({ methode, pfad: url.pathname, body, auth });
   const json = (daten: unknown, status = 200) => Response.json(daten, { status });
-  if (auth !== "Bearer sup_sk_test") return json({ message: "Unauthorized" }, 401);
-  const p = url.pathname;
-  if (p === "/v0.1/merchants/MTEST123/readers" && init?.method === "POST")
-    return json({ id: "rdr_TEST", name: body.name, status: "paired" }, 201);
-  if (p === "/v0.1/merchants/MTEST123/readers/rdr_TEST/checkout") {
-    const id = `ctx-${++sumup.zaehler}`;
-    sumup.transaktionen.set(id, { status: "PENDING", amount: body.total_amount.value / 100 });
-    return json({ data: { client_transaction_id: id } }, 201);
+  if (url.origin !== "https://myhellocash.com") throw new Error(`unerwartet: ${url}`);
+  if (auth !== "Bearer hc_test")
+    return json({ error: { code: "unauthenticated", message: "Unauthenticated." } }, 401);
+  const p = url.pathname.replace("/api/v2", "");
+  if (p === "/employees") return json({ data: [{ id: 7, name: "Empfang", rank: 1 }] });
+  if (p === "/tax-rates")
+    return json({
+      data: [0, 10, 20].map((tax_rate, id) => ({ id, tax_rate, status: "active" })),
+    });
+  if (p === "/invoices" && methode === "POST") {
+    const stoerung = hellocash.stoerung;
+    hellocash.stoerung = null;
+    if (stoerung === "netz") throw new TypeError("fetch failed");
+    if (stoerung === "steuersatz")
+      return json({ error: { code: "tax_rate_not_found", message: "Tax rate not found." } }, 422);
+    const id = ++hellocash.naechsteId;
+    const brutto = body.items.reduce(
+      (s: number, i: { price: number; quantity: number }) => s + i.price * i.quantity,
+      0,
+    );
+    return json(
+      {
+        data: { id, invoice_number: `R-${id}`, status: "completed", gross_total: brutto },
+        output: { link: `https://myhellocash.com/beleg/${id}`, qr: "data:image/svg+xml;base64,AA" },
+      },
+      201,
+    );
   }
-  if (p === "/v2.1/merchants/MTEST123/transactions") {
-    const t = sumup.transaktionen.get(url.searchParams.get("client_transaction_id") ?? "");
-    return t ? json({ ...t, transaction_code: "TX1" }) : json({ error_code: "NOT_FOUND" }, 404);
-  }
-  if (p === "/v0.1/checkouts" && init?.method === "POST") {
-    const id = `chk-${++sumup.zaehler}`;
-    sumup.checkouts.set(id, { status: "PENDING", amount: body.amount });
-    return json({ id, status: "PENDING", hosted_checkout_url: `https://checkout.sumup.com/${id}` });
-  }
-  if (p.startsWith("/v0.1/checkouts/")) {
-    const c = sumup.checkouts.get(p.split("/").pop() ?? "");
-    return c ? json({ id: p, ...c }) : json({}, 404);
-  }
-  return json({}, 404);
+  if (/^\/invoices\/\d+\/cancellation$/.test(p) && methode === "POST")
+    return json({ data: { status: "cancelled" } }, 201);
+  return json({ error: { code: "not_found" } }, 404);
 }
 
 async function kontextFuer(benutzer: { id: string; name: string; email: string }) {
@@ -107,185 +110,173 @@ async function praxisMitNote() {
 
 beforeAll(async () => {
   db = await datenbankVerbinden({ art: "pglite" });
-  vi.stubGlobal("fetch", vi.fn(sumupAttrappe));
-  vi.stubEnv("LUMIVA_URL", "https://lumiva.example.at");
+  vi.stubGlobal("fetch", vi.fn(hellocashAttrappe));
+});
+beforeEach(() => {
+  hellocash.anfragen = [];
 });
 afterAll(() => {
   vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
 });
 
-describe("SumUp", () => {
+const maria = { id: "maria", name: "Mag. Maria Muster", email: "maria@test.at" };
+
+/** Letzte Anfrage an helloCash für einen Pfad. */
+const letzte = (pfad: RegExp) => hellocash.anfragen.filter((a) => pfad.test(a.pfad)).at(-1);
+
+describe("Registrierkasse helloCash", () => {
   it("rechnet Cent genau in Euro um", () => {
     expect(centZuEuro(9000)).toBe(90);
     expect(centZuEuro(12345)).toBe(123.45);
     expect(() => centZuEuro(10.5)).toThrow();
   });
 
-  it("kassiert am Terminal und vermerkt die Honorarnote als bezahlt", async () => {
-    const { api, neueNote } = await praxisMitNote();
-    expect(await api.zahlungen.verfuegbar()).toMatchObject({ online: false, terminal: false });
-
-    await api.zahlungen.speichern({
-      haendlerCode: "mtest123",
-      apiSchluessel: "sup_sk_test",
-      affiliateAppId: "at.lumiva",
-      affiliateSchluessel: "aff_test",
+  it("prüft das Token beim Einrichten und speichert es verschlüsselt", async () => {
+    const { api } = await praxisMitNote();
+    expect(await api.zahlungen.verfuegbar()).toEqual({ kasse: false, testmodus: false });
+    await expect(api.zahlungen.speichern({ token: "falsch" })).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+      message: expect.stringContaining("ungültig"),
     });
-    const [konto] = await db.select().from(schema.sumupKonten);
-    expect(konto?.apiSchluesselEnc).not.toContain("sup_sk_test");
-    expect(await api.zahlungen.einstellungen()).toMatchObject({
-      haendlerCode: "MTEST123",
-      apiSchluesselGesetzt: true,
-    });
+    await expect(
+      api.zahlungen.speichern({ token: "hc_test", steuersatz: 13 }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("13 %") });
+    await expect(
+      api.zahlungen.speichern({ token: "hc_test", kassierId: 99 }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await db.select().from(schema.hellocashKonten)).toHaveLength(0);
 
-    await api.zahlungen.terminalKoppeln({ code: "abcd1234", name: "Empfang" });
-    expect(await api.zahlungen.verfuegbar()).toMatchObject({
-      terminal: true,
-      terminalName: "Empfang",
+    await api.zahlungen.speichern({ token: "hc_test", kassierId: 7 });
+    const [konto] = await db.select().from(schema.hellocashKonten);
+    expect(konto?.apiTokenEnc).not.toContain("hc_test");
+    expect(await api.zahlungen.einstellungen()).toEqual({
+      eingerichtet: true,
+      kassierId: 7,
+      kassierName: "Empfang",
+      steuersatz: 0,
+      testmodus: false,
+      mitarbeiter: [{ id: 7, name: "Empfang" }],
     });
-
-    const note = await neueNote("2026-11-02T08:00:00Z");
-    const { zahlungId } = await api.zahlungen.terminalStarten({ honorarnoteId: note.id });
-    // Doppelklick startet keine zweite Zahlung.
-    expect(await api.zahlungen.terminalStarten({ honorarnoteId: note.id })).toMatchObject({
-      zahlungId,
-      betragCent: 9000,
-      demo: false,
-    });
-
-    const anSolo = sumup.anfragen.find((a) => a.pfad.endsWith("/readers/rdr_TEST/checkout"));
-    expect(anSolo?.body).toEqual({
-      total_amount: { value: 9000, currency: "EUR", minor_unit: 2 },
-      description: `Honorarnote ${note.nummer}`,
-      return_url: `https://lumiva.example.at/api/sumup/webhook/${zahlungId}`,
-      affiliate: { app_id: "at.lumiva", key: "aff_test" },
-    });
-    // Keine Gesundheitsdaten an SumUp.
-    expect(JSON.stringify(sumup.anfragen)).not.toMatch(/Anna|Berger|F32/);
-
-    expect(await api.zahlungen.status({ zahlungId })).toEqual({ status: "offen" });
-    sumup.transaktionen.set("ctx-1", { status: "SUCCESSFUL", amount: 90 });
-    expect(await api.zahlungen.status({ zahlungId })).toEqual({ status: "bezahlt" });
-    // Der Webhook danach ändert nichts mehr.
-    await sumupWebhook({ db, hauptschluessel, zahlungId });
-
-    const [liste] = await api.honorarnoten.liste();
-    expect(liste?.bezahltAm).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    const eintraege = await db
-      .select()
-      .from(schema.protokoll)
-      .where(and(eq(schema.protokoll.objektId, note.id), eq(schema.protokoll.aktion, "bezahlt")));
-    expect(eintraege).toHaveLength(1);
-    expect(eintraege[0]?.benutzerId).toBe("sumup");
-    await expect(api.zahlungen.terminalStarten({ honorarnoteId: note.id })).rejects.toMatchObject({
-      code: "CONFLICT",
-    });
+    // Leeres Token behält das gespeicherte.
+    await api.zahlungen.speichern({ kassierId: 7, testmodus: true });
+    expect(await api.zahlungen.verfuegbar()).toEqual({ kasse: true, testmodus: true });
+    await api.zahlungen.speichern({ kassierId: 7 });
   });
 
-  it("bezahlt online über den Link auf der Honorarnote, bestätigt per Webhook", async () => {
-    const api = createCaller(
-      await kontextFuer({ id: "maria", name: "Mag. Maria Muster", email: "maria@test.at" }),
-    );
+  it("kassiert eine Honorarnote, bucht den Beleg und storniert ihn mit der Note", async () => {
+    const api = createCaller(await kontextFuer(maria));
     const [patient] = await api.patienten.liste();
     const [einzel] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
     await api.termine.anlegen({
       patientId: patient?.id ?? "",
       sitzungsartId: einzel?.id ?? "",
-      beginn: new Date("2026-11-03T08:00:00Z"),
+      beginn: new Date("2026-11-02T08:00:00Z"),
     });
-    const [termin] = await api.termine.zeitraum({
-      von: new Date("2026-11-03"),
-      bis: new Date("2026-11-04"),
+    const [t] = await api.termine.zeitraum({
+      von: new Date("2026-11-02T00:00:00Z"),
+      bis: new Date("2026-11-03T00:00:00Z"),
     });
-    await api.termine.status({ id: termin?.id ?? "", status: "erledigt" });
+    await api.termine.status({ id: t?.id ?? "", status: "erledigt" });
     const note = await api.honorarnoten.ausstellen({
       patientId: patient?.id ?? "",
-      terminIds: [termin?.id ?? ""],
+      terminIds: [t?.id ?? ""],
     });
 
-    const { url } = await api.zahlungen.link({ honorarnoteId: note.id });
-    expect(url).toMatch(new RegExp(`^https://lumiva.example.at/bezahlen/${note.id}\\.`));
-    const token = url.split("/").pop() ?? "";
-
-    // Falsche Prüfsumme: kein Zugriff.
-    expect(await zahlseiteLaden({ db, hauptschluessel, token: `${note.id}.falsch` })).toBeNull();
-    expect(await zahlseiteLaden({ db, hauptschluessel, token })).toEqual({
-      praxisName: "Praxis Muster",
-      nummer: note.nummer,
-      summeCent: 9000,
-      status: "offen",
-      online: true,
+    const beleg = await api.zahlungen.kassieren({ honorarnoteId: note.id, zahlungsart: "Bar" });
+    expect(beleg).toMatchObject({
+      betragCent: 9000,
+      zahlungsart: "Bar",
+      belegNummer: expect.stringMatching(/^R-\d+$/),
+      link: expect.stringContaining("/beleg/"),
+      qr: expect.stringMatching(/^data:image\/svg/),
+      test: false,
     });
-
-    const start = await onlineZahlungStarten({ db, hauptschluessel, token });
-    expect(start).toMatchObject({ url: expect.stringContaining("https://checkout.sumup.com/") });
-    // Neu laden verwendet dieselbe Zahlseite.
-    expect(await onlineZahlungStarten({ db, hauptschluessel, token })).toEqual(start);
-    const checkouts = sumup.anfragen.filter((a) => a.pfad === "/v0.1/checkouts");
-    expect(checkouts).toHaveLength(1);
-    expect(checkouts[0]?.body).toMatchObject({
-      amount: 90,
-      currency: "EUR",
-      merchant_code: "MTEST123",
-      description: `Honorarnote ${note.nummer}`,
-      hosted_checkout: { enabled: true },
+    expect(letzte(/\/invoices$/)?.body).toEqual({
+      items: [
+        { name: `Honorar lt. Honorarnote ${note.nummer}`, quantity: 1, price: 90, tax_rate: 0 },
+      ],
+      payment_method: "Bar",
+      cashier_id: 7,
+      text: `Honorarnote ${note.nummer}`,
+      output_format: "digital",
+      locale: "de_AT",
+      test_mode: false,
     });
+    // Keine Gesundheitsdaten an helloCash.
+    expect(JSON.stringify(hellocash.anfragen)).not.toMatch(/Anna|Berger|F32|Einzelsitzung/);
 
+    const [eintrag] = (await api.honorarnoten.liste()).filter((n) => n.id === note.id);
+    expect(eintrag).toMatchObject({ bezahltAm: wienDatum(new Date()), offenCent: 0 });
+    const kassiert = await db
+      .select()
+      .from(schema.protokoll)
+      .where(and(eq(schema.protokoll.objektId, note.id), eq(schema.protokoll.aktion, "kassiert")));
+    expect(kassiert).toHaveLength(1);
+    await expect(
+      api.zahlungen.kassieren({ honorarnoteId: note.id, zahlungsart: "Bar" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await api.honorarnoten.pdf({ id: note.id })).base64.length).toBeGreaterThan(100);
+
+    // Storno der Note storniert den Beleg in helloCash.
+    await api.honorarnoten.stornieren({ id: note.id });
     const [zahlung] = await db
       .select()
       .from(schema.zahlungen)
       .where(eq(schema.zahlungen.honorarnoteId, note.id));
-    const checkoutId = zahlung?.anbieterId ?? "";
-    // Gefälschter Webhook ohne Zahlung bei SumUp: bleibt offen.
-    await sumupWebhook({ db, hauptschluessel, zahlungId: zahlung?.id ?? "" });
-    expect((await zahlseiteLaden({ db, hauptschluessel, token }))?.status).toBe("offen");
-
-    sumup.checkouts.set(checkoutId, { status: "PAID", amount: 90 });
-    expect(await sumupWebhook({ db, hauptschluessel, zahlungId: zahlung?.id ?? "" })).toBe(true);
-    expect((await zahlseiteLaden({ db, hauptschluessel, token }))?.status).toBe("bezahlt");
-    expect(await onlineZahlungStarten({ db, hauptschluessel, token })).toEqual({
-      fehler: "Diese Honorarnote ist bereits bezahlt.",
+    expect(letzte(/cancellation$/)).toMatchObject({
+      pfad: `/api/v2/invoices/${zahlung?.belegId}/cancellation`,
+      body: { cashier_id: 7, reason: `Storno Honorarnote ${note.nummer}` },
     });
+    expect(zahlung?.status).toBe("storniert");
   });
 
-  it("vermerkt nichts als bezahlt, wenn der Betrag nicht stimmt", async () => {
-    const api = createCaller(
-      await kontextFuer({ id: "maria", name: "Mag. Maria Muster", email: "maria@test.at" }),
-    );
+  it("vermerkt nichts als bezahlt, wenn helloCash ablehnt oder nicht antwortet", async () => {
+    const api = createCaller(await kontextFuer(maria));
     const [patient] = await api.patienten.liste();
     const [einzel] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
     await api.termine.anlegen({
       patientId: patient?.id ?? "",
       sitzungsartId: einzel?.id ?? "",
-      beginn: new Date("2026-11-04T08:00:00Z"),
+      beginn: new Date("2026-11-09T08:00:00Z"),
     });
-    const [termin] = await api.termine.zeitraum({
-      von: new Date("2026-11-04"),
-      bis: new Date("2026-11-05"),
+    const [t] = await api.termine.zeitraum({
+      von: new Date("2026-11-09T00:00:00Z"),
+      bis: new Date("2026-11-10T00:00:00Z"),
     });
-    await api.termine.status({ id: termin?.id ?? "", status: "erledigt" });
-    const note = await api.honorarnoten.ausstellen({
-      patientId: patient?.id ?? "",
-      terminIds: [termin?.id ?? ""],
-    });
-    const { zahlungId } = await api.zahlungen.terminalStarten({ honorarnoteId: note.id });
-    const [zahlung] = await db
+    await api.termine.status({ id: t?.id ?? "", status: "erledigt" });
+    const terminId = t?.id ?? "";
+
+    hellocash.stoerung = "steuersatz";
+    await expect(
+      api.zahlungen.kassieren({ terminId, zahlungsart: "Bankomat" }),
+    ).rejects.toMatchObject({ code: "BAD_GATEWAY", message: expect.stringContaining("0 %") });
+    hellocash.stoerung = "netz";
+    await expect(
+      api.zahlungen.kassieren({ terminId, zahlungsart: "Bankomat" }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("nachsehen") });
+    const versuche = await db
       .select()
       .from(schema.zahlungen)
-      .where(eq(schema.zahlungen.id, zahlungId));
-    sumup.transaktionen.set(zahlung?.anbieterId ?? "", { status: "SUCCESSFUL", amount: 1 });
-    expect(await api.zahlungen.status({ zahlungId })).toEqual({ status: "fehlgeschlagen" });
-    const noten = await api.honorarnoten.liste();
-    expect(noten.find((n) => n.id === note.id)?.bezahltAm).toBeNull();
+      .where(eq(schema.zahlungen.terminId, terminId));
+    expect(versuche.map((z) => z.status)).toEqual(["fehlgeschlagen", "fehlgeschlagen"]);
+    const [termin] = await api.termine.zeitraum({
+      von: new Date("2026-11-09T00:00:00Z"),
+      bis: new Date("2026-11-10T00:00:00Z"),
+    });
+    expect(termin?.bezahltAm).toBeNull();
+
+    // Danach geht es normal.
+    await api.zahlungen.kassieren({ terminId, zahlungsart: "Bankomat" });
+    expect(letzte(/\/invoices$/)?.body).toMatchObject({
+      payment_method: "Bankomat",
+      items: [{ name: "Honorar Sitzung 09.11.2026", price: 90 }],
+    });
   });
 });
 
 describe("Kassieren nach der Sitzung", () => {
   it("kassiert jede Sitzung gleich danach und rechnet das auf der Honorarnote an", async () => {
-    const api = createCaller(
-      await kontextFuer({ id: "maria", name: "Mag. Maria Muster", email: "maria@test.at" }),
-    );
+    const api = createCaller(await kontextFuer(maria));
     const heute = wienDatum(new Date());
     const [patient] = await api.patienten.liste();
     const patientId = patient?.id ?? "";
@@ -304,35 +295,37 @@ describe("Kassieren nach der Sitzung", () => {
       return t;
     };
     const kassieren = async (terminId: string, abschliessen = false) => {
-      const { zahlungId } = await api.zahlungen.terminalStarten({ terminId, abschliessen });
-      const [z] = await db
-        .select()
-        .from(schema.zahlungen)
-        .where(eq(schema.zahlungen.id, zahlungId));
-      sumup.transaktionen.set(z?.anbieterId ?? "", { status: "SUCCESSFUL", amount: 90 });
-      expect(await api.zahlungen.status({ zahlungId })).toEqual({ status: "bezahlt" });
+      const beleg = await api.zahlungen.kassieren({
+        terminId,
+        abschliessen,
+        zahlungsart: "Kreditkarte",
+      });
+      expect(beleg).toMatchObject({ betragCent: 9000, zahlungsart: "Kreditkarte" });
     };
 
     // Noch geplant: erst nach der Sitzung, dann ein Klick für erledigt und kassieren.
     const a = await sitzung("2026-10-20");
-    await expect(api.zahlungen.terminalStarten({ terminId: a.id })).rejects.toMatchObject({
+    await expect(
+      api.zahlungen.kassieren({ terminId: a.id, zahlungsart: "Bar" }),
+    ).rejects.toMatchObject({
       code: "CONFLICT",
     });
-    const vorher = sumup.anfragen.length;
     await kassieren(a.id, true);
-    const anSolo = sumup.anfragen.slice(vorher).find((x) => x.pfad.endsWith("/checkout"));
-    expect(anSolo?.body).toMatchObject({
-      total_amount: { value: 9000, currency: "EUR", minor_unit: 2 },
-      description: "Honorar 20.10.2026",
+    expect(letzte(/\/invoices$/)?.body).toMatchObject({
+      items: [{ name: "Honorar Sitzung 20.10.2026", quantity: 1, price: 90, tax_rate: 0 }],
+      payment_method: "Kreditkarte",
+      text: "Sitzung vom 20.10.2026",
     });
-    expect(JSON.stringify(sumup.anfragen)).not.toMatch(/Anna|Berger|F32|Einzelsitzung/);
+    expect(JSON.stringify(hellocash.anfragen)).not.toMatch(/Anna|Berger|F32|Einzelsitzung/);
     const [nachher] = await api.termine.zeitraum({
       von: new Date("2026-10-20T00:00:00Z"),
       bis: new Date("2026-10-21T00:00:00Z"),
     });
     expect(nachher).toMatchObject({ status: "erledigt", bezahltAm: heute });
     // Bezahlt: kein zweites Mal, und der Status bleibt.
-    await expect(api.zahlungen.terminalStarten({ terminId: a.id })).rejects.toMatchObject({
+    await expect(
+      api.zahlungen.kassieren({ terminId: a.id, zahlungsart: "Bar" }),
+    ).rejects.toMatchObject({
       code: "CONFLICT",
     });
     await expect(api.termine.status({ id: a.id, status: "abgesagt" })).rejects.toMatchObject({
@@ -348,19 +341,10 @@ describe("Kassieren nach der Sitzung", () => {
     const note = await api.honorarnoten.ausstellen({ patientId, terminIds: [a.id, b.id] });
     let eintrag = (await api.honorarnoten.liste()).find((n) => n.id === note.id);
     expect(eintrag).toMatchObject({ summeCent: 18000, offenCent: 9000, bezahltAm: null });
-    const { url } = await api.zahlungen.link({ honorarnoteId: note.id });
-    const seite = await zahlseiteLaden({ db, hauptschluessel, token: url.split("/").pop() ?? "" });
-    expect(seite?.summeCent).toBe(9000);
     expect((await api.honorarnoten.pdf({ id: note.id })).base64.length).toBeGreaterThan(100);
 
-    const { zahlungId } = await api.zahlungen.terminalStarten({ honorarnoteId: note.id });
-    const [rest] = await db
-      .select()
-      .from(schema.zahlungen)
-      .where(eq(schema.zahlungen.id, zahlungId));
-    expect(rest?.betragCent).toBe(9000);
-    sumup.transaktionen.set(rest?.anbieterId ?? "", { status: "SUCCESSFUL", amount: 90 });
-    expect(await api.zahlungen.status({ zahlungId })).toEqual({ status: "bezahlt" });
+    const rest = await api.zahlungen.kassieren({ honorarnoteId: note.id, zahlungsart: "Bar" });
+    expect(rest.betragCent).toBe(9000);
     eintrag = (await api.honorarnoten.liste()).find((n) => n.id === note.id);
     expect(eintrag?.bezahltAm).toBe(heute);
 
@@ -370,55 +354,5 @@ describe("Kassieren nach der Sitzung", () => {
     await kassieren(c.id);
     const voll = await api.honorarnoten.ausstellen({ patientId, terminIds: [c.id] });
     expect((await api.honorarnoten.liste()).find((n) => n.id === voll.id)?.bezahltAm).toBe(heute);
-  });
-});
-
-describe("SumUp-Demo", () => {
-  it("simuliert Terminal und Online-Zahlung ohne Anfrage an SumUp", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const api = createCaller(
-      await kontextFuer({ id: "maria", name: "Mag. Maria Muster", email: "maria@test.at" }),
-    );
-    await api.zahlungen.demoEinschalten();
-    expect(await api.zahlungen.verfuegbar()).toMatchObject({ demo: true, terminal: true });
-    const vorher = sumup.anfragen.length;
-
-    const [patient] = await api.patienten.liste();
-    const [einzel] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
-    const neueNote = async (tag: string) => {
-      await api.termine.anlegen({
-        patientId: patient?.id ?? "",
-        sitzungsartId: einzel?.id ?? "",
-        beginn: new Date(`${tag}T08:00:00Z`),
-      });
-      const [t] = await api.termine.zeitraum({
-        von: new Date(`${tag}T00:00:00Z`),
-        bis: new Date(`${tag}T23:00:00Z`),
-      });
-      await api.termine.status({ id: t?.id ?? "", status: "erledigt" });
-      return api.honorarnoten.ausstellen({
-        patientId: patient?.id ?? "",
-        terminIds: [t?.id ?? ""],
-      });
-    };
-
-    const terminalNote = await neueNote("2026-11-05");
-    const { zahlungId } = await api.zahlungen.terminalStarten({ honorarnoteId: terminalNote.id });
-    expect(await api.zahlungen.status({ zahlungId })).toEqual({ status: "offen" });
-    vi.setSystemTime(Date.now() + 7_000);
-    expect(await api.zahlungen.status({ zahlungId })).toEqual({ status: "bezahlt" });
-
-    const onlineNote = await neueNote("2026-11-06");
-    const { url } = await api.zahlungen.link({ honorarnoteId: onlineNote.id });
-    const token = url.split("/").pop() ?? "";
-    const start = await onlineZahlungStarten({ db, hauptschluessel, token });
-    if (!("url" in start)) throw new Error(start.fehler);
-    expect(start.url).toContain("/bezahlen/demo-kasse/demo-");
-    const id = start.url.split("/").pop() ?? "";
-    expect(demoCheckoutBezahlen(id)).toBe(`https://lumiva.example.at/bezahlen/${token}`);
-    expect((await zahlseiteLaden({ db, hauptschluessel, token }))?.status).toBe("bezahlt");
-
-    expect(sumup.anfragen.length).toBe(vorher);
-    vi.useRealTimers();
   });
 });

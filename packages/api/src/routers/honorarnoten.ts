@@ -17,13 +17,13 @@ import { dec, decOpt, enc, kontaktLesen, patientName, protokollieren } from "../
 import {
   bezahlteSitzungen,
   noteAusgleichen,
+  notenBelegeStornieren,
   notenZahlungen,
   offenJeNote,
-  sumupKontoLaden,
   termineAufNote,
-  zahllinkUrl,
 } from "../zahlungen";
 import { letzteDiagnose } from "./doku";
+import { alsTrpcFehler } from "./zahlungen";
 
 type Ctx = Parameters<typeof patientLaden>[0];
 
@@ -66,7 +66,7 @@ async function offeneTermine(ctx: Ctx, patientId?: string, db: Ctx["db"] = ctx.d
         dauerMinuten: Math.round((termin.ende.getTime() - termin.beginn.getTime()) / 60_000),
         bezeichnung: ausfall ? "Ausfallhonorar (nicht erschienen)" : (sitzungsart ?? "Sitzung"),
         honorarCent: terminBetragCent(termin),
-        /** Gleich nach der Sitzung mit Karte bezahlt. */
+        /** Gleich nach der Sitzung kassiert. */
         bezahltAm: bezahlt.get(termin.id)?.am ?? null,
       };
     })
@@ -140,7 +140,7 @@ export const honorarnotenRouter = router({
           ),
         )
         .orderBy(desc(schema.honorarnoten.jahr), desc(schema.honorarnoten.laufendeNummer));
-      // Teilweise mit Karte bezahlt: betrifft nur offene Noten, bezahlte zeigen ihr Datum.
+      // Teilweise kassiert: betrifft nur offene Noten, bezahlte zeigen ihr Datum.
       const offen = await offenJeNote(
         ctx.db,
         ctx.praxis.id,
@@ -148,7 +148,7 @@ export const honorarnotenRouter = router({
       );
       return zeilen.map(({ note, vornameEnc, nachnameEnc }) => ({
         id: note.id,
-        /** Noch offen nach Kartenzahlungen; bei bezahlten und stornierten Noten 0. */
+        /** Noch offen nach kassierten Zahlungen; bei bezahlten und stornierten Noten 0. */
         offenCent: offen.get(note.id) ?? 0,
         nummer: formatHonorarnoteNummer(note.jahr, note.laufendeNummer),
         patientId: note.patientId,
@@ -280,7 +280,7 @@ export const honorarnotenRouter = router({
             honorarCent: t.honorarCent,
           })),
         );
-        // Wurden alle Sitzungen schon am Terminal bezahlt, ist die Note gleich bezahlt.
+        // Wurden alle Sitzungen schon einzeln kassiert, ist die Note gleich bezahlt.
         const bezahlt = await noteAusgleichen(tx as unknown as Ctx["db"], ctx.praxis.id, id);
         return { nummer: inhalt.nummer, bezahlt };
       });
@@ -304,25 +304,29 @@ export const honorarnotenRouter = router({
   stornieren: therapeutisch.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
     const { note } = await noteLaden(ctx, input.id);
     if (note.storniertAm) return;
+    // Kassenbelege der Note in helloCash mit stornieren (Korrektur nur per Storno, § 132a BAO
+    // und RKSV). Scheitert das, bleibt die Note unverändert.
+    const belege = await notenBelegeStornieren({
+      db: ctx.db,
+      praxis: ctx.praxis,
+      honorarnoteId: note.id,
+      grund: `Storno Honorarnote ${formatHonorarnoteNummer(note.jahr, note.laufendeNummer)}`,
+    }).catch(alsTrpcFehler);
     await ctx.db
       .update(schema.honorarnoten)
       .set({ storniertAm: wienDatum(new Date()) })
       .where(eq(schema.honorarnoten.id, note.id));
-    await protokollieren(ctx, "storniert", "honorarnote", note.id);
+    await protokollieren(ctx, "storniert", "honorarnote", note.id, { belegeStorniert: belege });
   }),
 
   /** PDF als Base64, damit es über JSON (Web und App) transportiert werden kann. */
   pdf: therapeutisch.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
     const { note, inhalt } = await noteLaden(ctx, input.id);
-    const [sumup, kartenzahlungen] = await Promise.all([
-      sumupKontoLaden(ctx.db, ctx.praxis),
-      notenZahlungen(ctx.db, ctx.praxis.id, note.id),
-    ]);
+    const zahlungen = await notenZahlungen(ctx.db, ctx.praxis.id, note.id);
     const bytes = await honorarnotePdf(inhalt, {
       bezahltAm: note.bezahltAm,
       storniertAm: note.storniertAm,
-      zahllink: sumup ? zahllinkUrl(ctx.praxis.schluessel, note.id) : null,
-      kartenzahlungen,
+      zahlungen,
     });
     await protokollieren(ctx, "pdf", "honorarnote", note.id);
     return {

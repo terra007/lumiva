@@ -2,10 +2,10 @@ import Link from "next/link";
 import { DokuText } from "@/components/doku-text";
 import { AktionsKnopf, Feld, Formular } from "@/components/formular";
 import { Icd10Auswahl } from "@/components/icd10-auswahl";
+import { Kassieren, KassierenKnopf } from "@/components/kassieren";
 import { KiAufnahme } from "@/components/ki-aufnahme";
 import { BezahltAbzeichen, NotenStatus } from "@/components/noten-status";
 import { Seitenkopf } from "@/components/seitenkopf";
-import { KassierenKnopf, TerminalZahlung } from "@/components/sumup-zahlung";
 import { Zeichen } from "@/components/zeichen";
 import {
   DOKU_ART,
@@ -48,7 +48,7 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
   const darfAkte = ich.praxis?.rolle !== "assistenz";
   const jetzt = new Date();
   const p = await lumiva.patienten.details({ id });
-  const [termine, doku, offen, noten, aufgaben, kiVerfuegbar, sumup] = await Promise.all([
+  const [termine, doku, offen, noten, aufgaben, kiVerfuegbar, zahlung] = await Promise.all([
     lumiva.termine.zeitraum({
       von: new Date(jetzt.getTime() - 300 * 24 * 60 * 60_000),
       bis: new Date(jetzt.getTime() + 90 * 24 * 60 * 60_000),
@@ -283,8 +283,8 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
                 Termin vereinbaren
               </Link>
             </div>
-            <TerminListe titel="Kommend" termine={kommend} terminal={sumup.terminal} />
-            <TerminListe titel="Vergangen" termine={vergangen} terminal={sumup.terminal} />
+            <TerminListe titel="Kommend" termine={kommend} kasse={zahlung.kasse} />
+            <TerminListe titel="Vergangen" termine={vergangen} kasse={zahlung.kasse} />
           </section>
         </div>
 
@@ -312,9 +312,9 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
                         {t.bezahltAm && <BezahltAbzeichen />}
                         <span className="tabular-nums">{euro(t.honorarCent)}</span>
                       </label>
-                      {/* Jede Sitzung einzeln am Terminal; die Note rechnet es später an. */}
-                      {sumup.terminal && !t.bezahltAm && (
-                        <TerminalZahlung ziel={{ terminId: t.id }} />
+                      {/* Jede Sitzung einzeln kassieren; die Note rechnet es später an. */}
+                      {zahlung.kasse && !t.bezahltAm && (
+                        <Kassieren ziel={{ terminId: t.id }} betragCent={t.honorarCent} />
                       )}
                     </li>
                   ))}
@@ -325,10 +325,10 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
                 Sitzungen enthalten; ab der 11. Sitzung braucht es eine Bewilligung
                 (https://oegk.at/psyche). */}
             <p className="text-muted text-xs">
-              Am besten nach jeder Sitzung am Terminal kassieren und die Honorarnote gesammelt
-              ausstellen, etwa einmal im Monat. Spätestens nach der 10. Sitzung, weil die Kasse ab
-              der 11. eine Bewilligung verlangt. Mit Karte bezahlte Sitzungen stehen als bezahlt auf
-              der Note, damit kann sie gleich zur Kasse.
+              Am besten nach jeder Sitzung kassieren und die Honorarnote gesammelt ausstellen, etwa
+              einmal im Monat. Spätestens nach der 10. Sitzung, weil die Kasse ab der 11. eine
+              Bewilligung verlangt. Kassierte Sitzungen stehen als bezahlt auf der Note, damit kann
+              sie gleich zur Kasse.
             </p>
             {noten.length > 0 && (
               <ul className="flex flex-col divide-y divide-line border-line border-t pt-2 text-sm">
@@ -435,7 +435,7 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
 function TerminListe({
   titel,
   termine,
-  terminal,
+  kasse,
 }: {
   titel: string;
   termine: {
@@ -446,8 +446,8 @@ function TerminListe({
     bezahltAm: string | null;
     kassieren: { betragCent: number; abschliessen: boolean } | null;
   }[];
-  /** Ein SumUp-Terminal ist gekoppelt: Sitzungen gleich danach kassieren. */
-  terminal: boolean;
+  /** Registrierkasse eingerichtet: Sitzungen gleich danach kassieren. */
+  kasse: boolean;
 }) {
   if (termine.length === 0) return null;
   return (
@@ -464,7 +464,7 @@ function TerminListe({
             </Link>
             <span className="flex-1 text-muted">{t.sitzungsart}</span>
             {t.bezahltAm && <BezahltAbzeichen />}
-            {terminal && t.kassieren && <KassierenKnopf terminId={t.id} {...t.kassieren} />}
+            {kasse && t.kassieren && <KassierenKnopf terminId={t.id} {...t.kassieren} />}
             <span className={`abzeichen ${TERMIN_STATUS[t.status]?.klasse}`}>
               {TERMIN_STATUS[t.status]?.text}
             </span>

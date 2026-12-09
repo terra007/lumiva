@@ -24,12 +24,12 @@ export function NotenStatus({
   );
 }
 
-/** Abzeichen für eine mit Karte bezahlte Sitzung, optional mit Datum. */
+/** Abzeichen für eine gleich nach der Sitzung kassierte Sitzung, optional mit Datum. */
 export function BezahltAbzeichen({ am }: { am?: string }) {
   return (
     <span
       className="abzeichen bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200"
-      title="Mit Karte bezahlt"
+      title="Kassiert"
     >
       Bezahlt{am ? ` ${am}` : ""}
     </span>
