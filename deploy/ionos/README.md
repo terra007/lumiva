@@ -75,7 +75,9 @@ in `.env`, prüft alles und startet. Die KI ist zunächst aus; zuschalten siehe 
 **Den Inhalt der `.env` sofort sichern** (Passwortmanager und Ausdruck im Safe). Ohne
 `LUMIVA_HAUPTSCHLUESSEL` sind alle Akten unlesbar, auch aus jedem Backup.
 
-Danach ist LUMIVA unter `https://deine-domain` erreichbar: Konto anlegen, Praxis einrichten.
+Danach ist LUMIVA unter `https://deine-domain` erreichbar: Konto anlegen, Zwei-Faktor-Anmeldung
+einrichten, Praxis einrichten. „Konto erstellen“ gibt es nur, solange noch kein Konto existiert;
+danach ist die Registrierung geschlossen, auch für direkte Aufrufe der Schnittstelle.
 
 ## 4. Backups
 

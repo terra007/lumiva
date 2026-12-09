@@ -8,7 +8,14 @@ import { authFehler } from "@/lib/auth-fehler";
 
 type Modus = "anmelden" | "registrieren" | "code" | "wiederherstellung";
 
-export function AnmeldeFormular({ passwortVergessen }: { passwortVergessen: boolean }) {
+export function AnmeldeFormular({
+  passwortVergessen,
+  registrierung,
+}: {
+  passwortVergessen: boolean;
+  /** „Konto erstellen“ nur bei der Ersteinrichtung des Servers, solange es noch kein Konto gibt. */
+  registrierung: boolean;
+}) {
   const router = useRouter();
   const [modus, setModus] = useState<Modus>("anmelden");
   const [fehler, setFehler] = useState<string | null>(null);
@@ -72,7 +79,7 @@ export function AnmeldeFormular({ passwortVergessen }: { passwortVergessen: bool
               : "Gib einen deiner Wiederherstellungscodes ein. Jeder gilt nur einmal."}
           </p>
         </div>
-      ) : (
+      ) : registrierung ? (
         <div className="flex gap-1 rounded-lg bg-line/40 p-1 text-sm">
           {(["anmelden", "registrieren"] as const).map((m) => (
             <button
@@ -88,7 +95,7 @@ export function AnmeldeFormular({ passwortVergessen }: { passwortVergessen: bool
             </button>
           ))}
         </div>
-      )}
+      ) : null}
       <form key={modus} onSubmit={absenden} className="flex flex-col gap-4">
         {zweiterFaktor ? (
           <label className="etikett">

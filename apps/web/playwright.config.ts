@@ -50,6 +50,8 @@ export default defineConfig({
       LUMIVA_SUMUP_DEMO: "1",
       // „Passwort vergessen“: Mails als Dateien, die Tests lesen den Link daraus.
       LUMIVA_MAIL_ORDNER: path.join(process.env.LUMIVA_E2E_DATEN, "mails"),
+      // Jeder Test legt sein eigenes Konto an; im Betrieb gibt es nur das erste.
+      LUMIVA_REGISTRIERUNG_OFFEN: "1",
     },
   },
 });

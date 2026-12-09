@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { type Datenbank, datenbankVerbinden } from "@lumiva/db";
 import { neuerSchluessel } from "@lumiva/db/crypto";
 import { beforeAll, describe, expect, it } from "vitest";
-import { type Auth, authErstellen, type Mail } from "./auth";
+import { type Auth, authErstellen, type Mail, registrierungMoeglich } from "./auth";
 import { kontextErstellen } from "./kontext";
 
 /** TOTP nach RFC 6238 (SHA-1, 6 Stellen, 30 s), wie jede Authenticator-App. */
@@ -169,5 +169,27 @@ describe("Anmeldung mit Zwei-Faktor und „Passwort vergessen“", () => {
         body: { email, redirectTo: "http://localhost:3000/passwort-neu" },
       }),
     ).rejects.toThrow();
+  });
+
+  it("lässt nach dem ersten Konto niemanden mehr registrieren", async () => {
+    expect(await registrierungMoeglich(db)).toBe(false);
+    // Wie aus dem Browser: über den HTTP-Endpunkt, nicht nur über die Oberfläche.
+    const zweites = await auth.handler(
+      new Request("http://localhost:3000/api/auth/sign-up/email", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://localhost:3000" },
+        body: JSON.stringify({
+          name: "Fremder",
+          email: "fremder@test.at",
+          password: "irgendein-passwort-1",
+        }),
+      }),
+    );
+    expect(zweites.status).toBe(403);
+    expect(await zweites.json()).toMatchObject({ code: "REGISTRIERUNG_GESCHLOSSEN" });
+
+    // Ausdrücklich offen (nur Tests) oder bei der Ersteinrichtung mit leerer Datenbank.
+    expect(await registrierungMoeglich(db, true)).toBe(true);
+    expect(await registrierungMoeglich(await datenbankVerbinden({ art: "pglite" }))).toBe(true);
   });
 });

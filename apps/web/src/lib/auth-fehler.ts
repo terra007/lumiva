@@ -10,6 +10,8 @@ export function authFehler(error: { code?: string; status: number }): string {
     case "USER_ALREADY_EXISTS":
     case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
       return "Mit dieser E-Mail gibt es schon ein Konto. Bitte melde dich an.";
+    case "REGISTRIERUNG_GESCHLOSSEN":
+      return "Neue Konten legt nur der Betreiber an.";
     case "PASSWORD_TOO_SHORT":
       return "Das Passwort braucht mindestens 10 Zeichen.";
     case "INVALID_CODE":

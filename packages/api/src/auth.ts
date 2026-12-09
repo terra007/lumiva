@@ -2,6 +2,7 @@ import { expo } from "@better-auth/expo";
 import { type Datenbank, schema } from "@lumiva/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { twoFactor } from "better-auth/plugins";
 
 /** Eine E-Mail an einen Benutzer. Nur Text, nie Gesundheitsdaten. */
@@ -16,7 +17,22 @@ export type AuthOptionen = {
   vertrauteHerkuenfte?: string[];
   /** Versand für „Passwort vergessen“. Ohne ihn gibt es kein Zurücksetzen per E-Mail. */
   mailSenden?: MailSenden;
+  /** Konten frei anlegen lassen (Tests, Entwicklung). Sonst nur das allererste Konto. */
+  registrierungOffen?: boolean;
 };
+
+/** Meldung, wenn jemand ein Konto anlegen will, obwohl die Registrierung geschlossen ist. */
+export const REGISTRIERUNG_GESCHLOSSEN = "REGISTRIERUNG_GESCHLOSSEN";
+
+/**
+ * Darf gerade jemand ein Konto anlegen? Nur bei der Ersteinrichtung eines Servers (noch kein
+ * Konto vorhanden) oder wenn ausdrücklich offen. Sonst gibt es keine Registrierung von außen.
+ */
+export async function registrierungMoeglich(db: Datenbank, offen = false): Promise<boolean> {
+  if (offen) return true;
+  const [vorhanden] = await db.select({ id: schema.user.id }).from(schema.user).limit(1);
+  return !vorhanden;
+}
 
 /** Gültigkeit des Links zum Zurücksetzen des Passworts. */
 export const PASSWORT_LINK_MINUTEN = 30;
@@ -27,6 +43,7 @@ export function authErstellen({
   baseURL,
   vertrauteHerkuenfte = [],
   mailSenden,
+  registrierungOffen = false,
 }: AuthOptionen) {
   return betterAuth({
     appName: "LUMIVA",
@@ -66,6 +83,17 @@ export function authErstellen({
               ].join("\n"),
             })
         : undefined,
+    },
+    hooks: {
+      // Serverseitig, nicht nur in der Oberfläche: Auch ein direkter API-Aufruf legt kein Konto an.
+      before: createAuthMiddleware(async (ctx) => {
+        if (!ctx.path.startsWith("/sign-up")) return;
+        if (await registrierungMoeglich(db, registrierungOffen)) return;
+        throw new APIError("FORBIDDEN", {
+          code: REGISTRIERUNG_GESCHLOSSEN,
+          message: "Neue Konten legt nur der Betreiber an.",
+        });
+      }),
     },
     session: { expiresIn: 60 * 60 * 12, updateAge: 60 * 60 },
     trustedOrigins: ["lumiva://", ...vertrauteHerkuenfte],

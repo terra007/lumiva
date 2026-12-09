@@ -1,7 +1,14 @@
 import { appRouter } from "./router";
 import { createCallerFactory } from "./trpc";
 
-export { type Auth, authErstellen, type MailSenden, PASSWORT_LINK_MINUTEN } from "./auth";
+export {
+  type Auth,
+  authErstellen,
+  type MailSenden,
+  PASSWORT_LINK_MINUTEN,
+  REGISTRIERUNG_GESCHLOSSEN,
+  registrierungMoeglich,
+} from "./auth";
 export { kontextErstellen } from "./kontext";
 export { type AppRouter, appRouter } from "./router";
 export type { Patient } from "./routers/patienten";
