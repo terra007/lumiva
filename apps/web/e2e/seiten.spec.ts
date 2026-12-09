@@ -66,8 +66,7 @@ test.describe("am Handy", () => {
       .first()
       .click();
     await expect(page).toHaveURL(/termin=/);
-    await expect(
-      page.getByRole("heading", { name: "Verschieben" }).or(page.getByText("Erledigt").first()),
-    ).toBeVisible();
+    // Der neue Termin liegt in der Zukunft: Die Details zeigen „Verschieben“ und „Erledigt“.
+    await expect(page.getByRole("heading", { name: "Verschieben" })).toBeVisible();
   });
 });

@@ -67,6 +67,8 @@ test("Passwort vergessen: Link per E-Mail, neues Passwort, Anmeldung mit Code", 
 
   await page.goto("/anmelden");
   await page.getByRole("link", { name: "Passwort vergessen?" }).click();
+  // Sonst landet die E-Mail noch im Feld der Anmeldeseite.
+  await expect(page.getByRole("heading", { name: "Passwort vergessen" })).toBeVisible();
   await page.getByLabel("E-Mail").fill(email);
   await page.getByRole("button", { name: "Link senden" }).click();
   await expect(page.getByText("Wenn es zu dieser E-Mail ein Konto gibt")).toBeVisible();
