@@ -1,4 +1,4 @@
-import { expect, neuePraxis, test } from "./hilfen";
+import { expect, neuePraxis, patientMitTermin, test } from "./hilfen";
 
 const SEITEN = [
   "/",
@@ -18,8 +18,7 @@ test("alle Seiten laden ohne Fehler in der Konsole", async ({ page }) => {
     if (m.type() === "error") fehler.push(m.text());
   });
   await neuePraxis(page);
-  await page.getByRole("button", { name: "Beispieldaten laden" }).click();
-  await expect(page.getByRole("button", { name: "Beispieldaten laden" })).toHaveCount(0);
+  await patientMitTermin(page);
   for (const pfad of SEITEN) {
     const antwort = await page.goto(pfad);
     expect(antwort?.status(), pfad).toBe(200);
@@ -35,8 +34,7 @@ test.describe("am Handy", () => {
 
   test("keine Seite scrollt seitlich", async ({ page }) => {
     await neuePraxis(page);
-    await page.getByRole("button", { name: "Beispieldaten laden" }).click();
-    await expect(page.getByRole("button", { name: "Beispieldaten laden" })).toHaveCount(0);
+    await patientMitTermin(page);
     for (const pfad of SEITEN) {
       await page.goto(pfad);
       const breite = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -60,8 +58,7 @@ test.describe("am Handy", () => {
 
   test("Kalender zeigt die Woche als Liste und öffnet einen Termin", async ({ page }) => {
     await neuePraxis(page);
-    await page.getByRole("button", { name: "Beispieldaten laden" }).click();
-    await expect(page.getByRole("button", { name: "Beispieldaten laden" })).toHaveCount(0);
+    await patientMitTermin(page);
     await page.goto("/kalender");
     await expect(page.getByText("Montag")).toBeVisible();
     await page

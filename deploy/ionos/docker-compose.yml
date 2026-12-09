@@ -44,6 +44,12 @@ services:
       LUMIVA_KI_TRANSKRIPTION_MODELL: ${WHISPER_MODELL:-}
       LUMIVA_KI_SPRACHMODELL_URL: ${COMPOSE_PROFILES:+http://ollama:11434}
       LUMIVA_KI_SPRACHMODELL: ${SPRACHMODELL:-}
+      # Mailversand für „Passwort vergessen“. Leer = keine Mails, der Link ist dann ausgeblendet.
+      LUMIVA_SMTP_HOST: ${SMTP_HOST:-}
+      LUMIVA_SMTP_PORT: ${SMTP_PORT:-465}
+      LUMIVA_SMTP_BENUTZER: ${SMTP_BENUTZER:-}
+      LUMIVA_SMTP_PASSWORT: ${SMTP_PASSWORT:-}
+      LUMIVA_MAIL_ABSENDER: ${MAIL_ABSENDER:-}
     depends_on:
       datenbank:
         condition: service_healthy

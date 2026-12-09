@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { api } from "@/server/lumiva";
+import { api, passwortPerMail } from "@/server/lumiva";
 import { AnmeldeFormular } from "./formular";
 
 export default async function Anmelden() {
@@ -13,7 +13,7 @@ export default async function Anmelden() {
         </h1>
         <p className="text-muted">Klarheit für deine Praxis.</p>
       </header>
-      <AnmeldeFormular />
+      <AnmeldeFormular passwortVergessen={await passwortPerMail()} />
     </main>
   );
 }

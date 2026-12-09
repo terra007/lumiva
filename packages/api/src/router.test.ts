@@ -9,14 +9,16 @@ const hauptschluessel = neuerSchluessel();
 
 async function benutzerAnlegen(id: string, name: string) {
   await db.insert(schema.user).values({ id, name, email: `${id}@test.at` });
-  return { id, name, email: `${id}@test.at` };
+  return { id, name, email: `${id}@test.at`, zweiFaktor: true };
 }
 
 /** Kontext wie im echten Server: Praxis und Schlüssel aus der Mitgliedschaft. */
 async function kontextFuer(benutzer: Kontext["benutzer"]): Promise<Kontext> {
   const { kontextErstellen } = await import("./kontext");
   const authAttrappe = {
-    api: { getSession: async () => (benutzer ? { user: benutzer } : null) },
+    api: {
+      getSession: async () => (benutzer ? { user: { ...benutzer, twoFactorEnabled: true } } : null),
+    },
   } as unknown as Parameters<typeof kontextErstellen>[0]["auth"];
   return kontextErstellen({ db, auth: authAttrappe, headers: new Headers(), hauptschluessel });
 }
@@ -30,6 +32,22 @@ describe("LUMIVA-API", () => {
     const api = createCaller(await kontextFuer(null));
     expect(await api.status()).toEqual({ name: "LUMIVA", claim: "Klarheit für deine Praxis." });
     await expect(api.patienten.liste()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("lässt ohne Zwei-Faktor-Anmeldung nichts zu außer der Frage, wer man ist", async () => {
+    const ohne = await benutzerAnlegen("ohne2fa", "Mag. Otto Ohne");
+    const { kontextErstellen } = await import("./kontext");
+    const auth = {
+      api: { getSession: async () => ({ user: { ...ohne, twoFactorEnabled: false } }) },
+    } as unknown as Parameters<typeof kontextErstellen>[0]["auth"];
+    const api = createCaller(
+      await kontextErstellen({ db, auth, headers: new Headers(), hauptschluessel }),
+    );
+    expect((await api.praxis.ich()).benutzer).toMatchObject({ id: "ohne2fa", zweiFaktor: false });
+    await expect(
+      api.praxis.anlegen({ name: "Praxis Ohne", strasse: "Ring 1", plz: "1010", ort: "Wien" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(api.patienten.liste()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("deckt den Praxisalltag ab: Praxis, Patientin, Termin, Doku, Honorarnote", async () => {
@@ -201,7 +219,12 @@ describe("LUMIVA-API", () => {
   });
 
   it("zeigt Feiertage und Abwesenheiten, Details nur dem Therapeuten selbst", async () => {
-    const maria = { id: "maria", name: "Mag. Maria Muster", email: "maria@test.at" };
+    const maria = {
+      id: "maria",
+      name: "Mag. Maria Muster",
+      email: "maria@test.at",
+      zweiFaktor: true,
+    };
     const api = createCaller(await kontextFuer(maria));
     const { id } = await api.abwesenheiten.anlegen({
       von: "2026-12-21",
@@ -224,7 +247,12 @@ describe("LUMIVA-API", () => {
       { id, eigene: true, art: "krankenstand", notiz: "Reha", name: "Mag. Maria Muster" },
     ]);
 
-    const assistenz = { id: "assistenz", name: "Alex Assistenz", email: "assistenz@test.at" };
+    const assistenz = {
+      id: "assistenz",
+      name: "Alex Assistenz",
+      email: "assistenz@test.at",
+      zweiFaktor: true,
+    };
     const apiAssistenz = createCaller(await kontextFuer(assistenz));
     const fuerAssistenz = await apiAssistenz.abwesenheiten.zeitraum({
       von: "2026-12-21",
@@ -237,7 +265,7 @@ describe("LUMIVA-API", () => {
       code: "NOT_FOUND",
     });
 
-    const fremd = { id: "fremd", name: "Dr. Fremd", email: "fremd@test.at" };
+    const fremd = { id: "fremd", name: "Dr. Fremd", email: "fremd@test.at", zweiFaktor: true };
     const apiFremd = createCaller(await kontextFuer(fremd));
     expect(
       (await apiFremd.abwesenheiten.zeitraum({ von: "2026-12-21", bis: "2026-12-27" }))
@@ -248,15 +276,5 @@ describe("LUMIVA-API", () => {
     expect(
       (await api.abwesenheiten.zeitraum({ von: "2026-12-21", bis: "2026-12-27" })).abwesenheiten,
     ).toEqual([]);
-  });
-
-  it("legt Demo-Daten an", async () => {
-    const demo = await benutzerAnlegen("demo", "Demo Therapeutin");
-    let api = createCaller(await kontextFuer(demo));
-    await api.praxis.anlegen({ name: "Demo-Praxis", strasse: "Ring 1", plz: "1010", ort: "Wien" });
-    api = createCaller(await kontextFuer(demo));
-    await api.demo.laden();
-    expect(await api.patienten.liste()).toHaveLength(6);
-    await expect(api.demo.laden()).rejects.toMatchObject({ code: "CONFLICT" });
   });
 });

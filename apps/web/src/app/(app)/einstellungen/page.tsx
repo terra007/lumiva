@@ -9,6 +9,7 @@ import {
   terminalKoppeln,
 } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
+import { Sicherheit } from "./sicherheit";
 
 export default async function Einstellungen() {
   const lumiva = await praxisApi();
@@ -241,6 +242,7 @@ export default async function Einstellungen() {
           )}
         </section>
       )}
+      <Sicherheit />
     </div>
   );
 }

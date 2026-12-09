@@ -7,12 +7,14 @@ import type { Kontext } from "./trpc";
 
 let db: Datenbank;
 const hauptschluessel = neuerSchluessel();
-const maria = { id: "maria", name: "Mag. Maria Muster", email: "maria@test.at" };
+const maria = { id: "maria", name: "Mag. Maria Muster", email: "maria@test.at", zweiFaktor: true };
 
 async function kontextFuer(benutzer: Kontext["benutzer"]): Promise<Kontext> {
   const { kontextErstellen } = await import("./kontext");
   const authAttrappe = {
-    api: { getSession: async () => (benutzer ? { user: benutzer } : null) },
+    api: {
+      getSession: async () => (benutzer ? { user: { ...benutzer, twoFactorEnabled: true } } : null),
+    },
   } as unknown as Parameters<typeof kontextErstellen>[0]["auth"];
   return kontextErstellen({ db, auth: authAttrappe, headers: new Headers(), hauptschluessel });
 }
@@ -115,7 +117,7 @@ describe("Kennzahlen", () => {
     await db
       .insert(schema.mitgliedschaften)
       .values({ praxisId: m?.praxisId ?? "", benutzerId: kollege.id, rolle: "therapeut" });
-    const ctx = await kontextFuer(kollege);
+    const ctx = await kontextFuer({ ...kollege, zweiFaktor: true });
     const k = await kennzahlenBerechnen(
       ctx as Parameters<typeof kennzahlenBerechnen>[0],
       "monat",

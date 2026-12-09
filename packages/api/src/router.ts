@@ -1,6 +1,5 @@
 import { abwesenheitenRouter } from "./routers/abwesenheiten";
 import { aufgabenRouter } from "./routers/aufgaben";
-import { demoRouter } from "./routers/demo";
 import { dokuRouter } from "./routers/doku";
 import { honorarnotenRouter } from "./routers/honorarnoten";
 import { kennzahlenRouter } from "./routers/kennzahlen";
@@ -23,7 +22,6 @@ export const appRouter = router({
   aufgaben: aufgabenRouter,
   uebersicht: uebersichtRouter,
   kennzahlen: kennzahlenRouter,
-  demo: demoRouter,
   ki: kiRouter,
   zahlungen: zahlungenRouter,
 });

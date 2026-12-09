@@ -15,7 +15,12 @@ export async function kontextErstellen(opts: {
   const sitzung = await auth.api.getSession({ headers });
   if (!sitzung) return { db, benutzer: null, praxis: null, hauptschluessel };
 
-  const benutzer = { id: sitzung.user.id, name: sitzung.user.name, email: sitzung.user.email };
+  const benutzer = {
+    id: sitzung.user.id,
+    name: sitzung.user.name,
+    email: sitzung.user.email,
+    zweiFaktor: sitzung.user.twoFactorEnabled === true,
+  };
   const [zeile] = await db
     .select({
       id: schema.praxen.id,

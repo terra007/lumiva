@@ -6,6 +6,7 @@ import { api } from "@/server/lumiva";
 export default async function Einrichten() {
   const { benutzer, praxis } = await (await api()).praxis.ich();
   if (!benutzer) redirect("/anmelden");
+  if (!benutzer.zweiFaktor) redirect("/zwei-faktor");
   if (praxis) redirect("/");
   return (
     <main className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-6 px-6 py-16">
@@ -14,7 +15,7 @@ export default async function Einrichten() {
           LUMIVA<span className="text-akzent">.</span>
         </p>
         <p className="font-medium text-akzent-text text-xs uppercase tracking-wide">
-          Schritt 2 von 2 · Praxis anlegen
+          Schritt 3 von 3 · Praxis anlegen
         </p>
         <h1 className="font-semibold text-2xl tracking-tight md:text-3xl">
           Willkommen, {benutzer.name}

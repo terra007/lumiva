@@ -18,7 +18,13 @@ export type PraxisZugang = {
 
 export type Kontext = {
   db: Datenbank;
-  benutzer: { id: string; name: string; email: string } | null;
+  benutzer: {
+    id: string;
+    name: string;
+    email: string;
+    /** Zwei-Faktor-Anmeldung eingerichtet. Ohne sie geht in LUMIVA nichts außer dem Einrichten. */
+    zweiFaktor: boolean;
+  } | null;
   praxis: PraxisZugang | null;
   /** Hauptschlüssel des Servers, nur zum Anlegen neuer Praxen. */
   hauptschluessel: Buffer;
@@ -60,8 +66,14 @@ export const router = t.router;
 export const createCallerFactory = t.createCallerFactory;
 export const oeffentlich = t.procedure;
 
+/** Meldung, solange die Zwei-Faktor-Anmeldung fehlt. Web und App erkennen das an `praxis.ich`. */
+export const ZWEI_FAKTOR_FEHLT = "Richte zuerst die Zwei-Faktor-Anmeldung ein.";
+
+/** Angemeldet und mit Zwei-Faktor-Anmeldung: ohne zweiten Faktor geht nichts, auch keine Praxis. */
 export const angemeldet = t.procedure.use(({ ctx, next }) => {
   if (!ctx.benutzer) throw new TRPCError({ code: "UNAUTHORIZED", message: "Bitte melde dich an." });
+  if (!ctx.benutzer.zweiFaktor)
+    throw new TRPCError({ code: "FORBIDDEN", message: ZWEI_FAKTOR_FEHLT });
   return next({ ctx: { ...ctx, benutzer: ctx.benutzer } });
 });
 

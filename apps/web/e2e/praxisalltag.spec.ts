@@ -122,13 +122,6 @@ test("Praxisdaten und Honorare in den Einstellungen ändern", async ({ page }) =
   await expect(page.getByLabel("Telefon")).toHaveValue("+43 1 234 56 78");
 });
 
-test("Beispieldaten füllen eine leere Praxis", async ({ page }) => {
-  await neuePraxis(page);
-  await page.getByRole("button", { name: "Beispieldaten laden" }).click();
-  await page.goto("/patienten");
-  await expect(page.getByRole("row")).toHaveCount(7);
-});
-
 test("Klick ins Kalenderraster schlägt Tag und Uhrzeit für den neuen Termin vor", async ({
   page,
 }) => {

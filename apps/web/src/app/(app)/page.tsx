@@ -3,7 +3,7 @@ import { AktionsKnopf } from "@/components/formular";
 import { Kennzahl } from "@/components/kennzahl";
 import { Zeichen } from "@/components/zeichen";
 import { euro, formatDatumLang, hinweisText, TERMIN_STATUS, uhrzeit } from "@/lib/format";
-import { demoLaden, terminStatus } from "@/server/aktionen";
+import { terminStatus } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
 
 /** Begrüßung nach Wiener Tageszeit. */
@@ -46,15 +46,13 @@ export default async function Uebersicht() {
         <section className="karte flex flex-col items-start gap-3 border-akzent/50 bg-akzent/5">
           <h2 className="karten-titel">Noch leer hier</h2>
           <p className="text-muted text-sm">
-            Lege deinen ersten Patienten an oder lade Beispieldaten, um LUMIVA auszuprobieren. Die
-            Beispieldaten sind frei erfunden.
+            Lege deinen ersten Patienten an. Termine, Dokumentation und Honorarnoten hängen an ihm.
           </p>
           <div className="flex flex-wrap gap-2">
             <Link href="/patienten/neu" className="knopf">
               <Zeichen name="plus" />
               Patient anlegen
             </Link>
-            <AktionsKnopf aktion={demoLaden} felder={{}} text="Beispieldaten laden" />
           </div>
         </section>
       )}

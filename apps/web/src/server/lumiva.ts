@@ -6,10 +6,18 @@ import { type Datenbank, datenbankVerbinden } from "@lumiva/db";
 import { neuerSchluessel, schluesselAusBase64 } from "@lumiva/db/crypto";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { cache } from "react";
 import { herkuenfte } from "./herkuenfte";
+import { mailVersand } from "./mail";
 
-type Dienste = { db: Datenbank; auth: Auth; hauptschluessel: Buffer };
+type Dienste = {
+  db: Datenbank;
+  auth: Auth;
+  hauptschluessel: Buffer;
+  /** „Passwort vergessen“ per E-Mail möglich (Mailversand eingerichtet). */
+  passwortPerMail: boolean;
+};
 
 const REPO = path.resolve(process.cwd(), "../..");
 const DATEN = process.env.LUMIVA_DATEN ?? path.join(REPO, ".lumiva-daten");
@@ -52,13 +60,15 @@ async function starten(): Promise<Dienste> {
         ordner: path.join(DATEN, "datenbank"),
         migrationen,
       });
+  const mailSenden = mailVersand(DATEN);
   const auth = authErstellen({
     db,
     secret: geheimnisLaden(),
     baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
     vertrauteHerkuenfte: herkuenfte(),
+    mailSenden,
   });
-  return { db, auth, hauptschluessel: hauptschluesselLaden() };
+  return { db, auth, hauptschluessel: hauptschluesselLaden(), passwortPerMail: !!mailSenden };
 }
 
 // Eine Instanz je Serverprozess, auch über Hot Reload hinweg.
@@ -88,6 +98,14 @@ const anfrageKontext = cache(async () => kontextAus(await headers()));
 export async function praxisApi() {
   const kontext = await anfrageKontext();
   if (!kontext.benutzer) redirect("/anmelden");
+  if (!kontext.benutzer.zweiFaktor) redirect("/zwei-faktor");
   if (!kontext.praxis) redirect("/einrichten");
   return createCaller(kontext);
+}
+
+/** Ob „Passwort vergessen“ angeboten wird: nur mit eingerichtetem Mailversand. */
+export async function passwortPerMail(): Promise<boolean> {
+  // Erst zur Laufzeit: Beim Bauen gibt es weder Geheimnisse noch Datenbank.
+  await connection();
+  return (await dienste()).passwortPerMail;
 }

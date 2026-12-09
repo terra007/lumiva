@@ -48,6 +48,8 @@ export default defineConfig({
       LUMIVA_HAUPTSCHLUESSEL: randomBytes(32).toString("base64"),
       BETTER_AUTH_SECRET: randomBytes(32).toString("base64"),
       LUMIVA_SUMUP_DEMO: "1",
+      // „Passwort vergessen“: Mails als Dateien, die Tests lesen den Link daraus.
+      LUMIVA_MAIL_ORDNER: path.join(process.env.LUMIVA_E2E_DATEN, "mails"),
     },
   },
 });
