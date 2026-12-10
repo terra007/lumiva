@@ -34,6 +34,15 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "LUMIVA nimmt Diktate und – mit Einwilligung des Patienten – Sitzungen auf, damit die KI einen Doku-Entwurf schreibt. Die Aufnahme wird nicht gespeichert.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
       ]
     ],
     "experiments": {

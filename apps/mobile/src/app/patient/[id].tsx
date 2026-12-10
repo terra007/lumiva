@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Fragment } from "react";
 import { Linking, Pressable, View } from "react-native";
+import { Doku } from "@/components/doku";
 import { ThemedText } from "@/components/themed-text";
 import { Abzeichen, Fehler, Karte, Knopf, Laden, Seite, Trenner, Zeichen } from "@/components/ui";
 import { Spacing } from "@/constants/theme";
@@ -26,6 +27,9 @@ export default function Patient() {
   const theme = useTheme();
   const jetzt = new Date();
   const p = useQuery(trpc.patienten.details.queryOptions({ id }));
+  const ich = useQuery(trpc.praxis.ich.queryOptions());
+  // Die Assistenz sieht keine Akteninhalte; die API lehnt es ohnehin ab.
+  const darfAkte = ich.data?.praxis?.rolle !== undefined && ich.data.praxis.rolle !== "assistenz";
   const termine = useQuery(
     trpc.termine.zeitraum.queryOptions({
       patientId: id,
@@ -112,8 +116,15 @@ export default function Patient() {
       />
       <Termine titel="Kommende Termine" termine={kommend.slice(0, 6)} leer="Keine geplant." />
       <Termine titel="Letzte Sitzungen" termine={vergangen.slice(0, 6)} leer="Noch keine." />
+      {darfAkte && (
+        <Doku
+          patientId={id}
+          sitzungen={vergangen}
+          sitzungErlaubt={d.kiAufnahmeEinwilligungAm !== null}
+        />
+      )}
       <ThemedText type="small" themeColor="textSecondary">
-        Dokumentation und Honorarnoten bearbeitest du in der Web-App.
+        Honorarnoten bearbeitest du in der Web-App.
       </ThemedText>
     </Seite>
   );
