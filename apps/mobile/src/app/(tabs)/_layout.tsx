@@ -4,6 +4,7 @@ import { useTheme } from "@/hooks/use-theme";
 
 const TABS: { name: string; titel: string; zeichen: ZeichenName }[] = [
   { name: "index", titel: "Heute", zeichen: "heute" },
+  { name: "kalender", titel: "Kalender", zeichen: "kalender" },
   { name: "patienten", titel: "Patienten", zeichen: "patienten" },
   { name: "aufgaben", titel: "Aufgaben", zeichen: "aufgaben" },
   { name: "mehr", titel: "Mehr", zeichen: "mehr" },
