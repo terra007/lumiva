@@ -2,6 +2,7 @@ import { SymbolView } from "expo-symbols";
 import type { ComponentProps, ReactNode } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -24,6 +25,8 @@ const ZEICHEN = {
   aufgaben: { ios: "checklist", android: "checklist", web: "checklist" },
   mehr: { ios: "ellipsis", android: "more_horiz", web: "more_horiz" },
   rechts: { ios: "chevron.right", android: "chevron_right", web: "chevron_right" },
+  links: { ios: "chevron.left", android: "chevron_left", web: "chevron_left" },
+  schliessen: { ios: "xmark", android: "close", web: "close" },
   haken: { ios: "checkmark", android: "check", web: "check" },
   plus: { ios: "plus", android: "add", web: "add" },
   telefon: { ios: "phone", android: "call", web: "call" },
@@ -128,11 +131,12 @@ export function Knopf({
 }: {
   text: string;
   onPress: () => void;
-  art?: "haupt" | "zweit";
+  art?: "haupt" | "zweit" | "gefahr";
   deaktiviert?: boolean;
 }) {
   const theme = useTheme();
   const haupt = art === "haupt";
+  const schrift = haupt ? theme.background : art === "gefahr" ? theme.gefahr : theme.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -152,7 +156,7 @@ export function Knopf({
         pressed && { opacity: 0.7 },
       ]}
     >
-      <ThemedText type="smallBold" style={{ color: haupt ? theme.background : theme.text }}>
+      <ThemedText type="smallBold" style={{ color: schrift }}>
         {text}
       </ThemedText>
     </Pressable>
@@ -191,10 +195,15 @@ const ABZEICHEN = {
 
 export type AbzeichenArt = keyof typeof ABZEICHEN;
 
+/** Grund und Schrift für einen Stand, z. B. eines Termins; Unbekanntes wie „geplant“. */
+export function abzeichenFarben(art: string): readonly [ThemeColor, ThemeColor] {
+  return ABZEICHEN[art as AbzeichenArt] ?? ABZEICHEN.geplant;
+}
+
 /** Kleines farbiges Etikett, z. B. für den Stand eines Termins oder einen Hinweis. */
-export function Abzeichen({ text, art }: { text: string; art: AbzeichenArt }) {
+export function Abzeichen({ text, art }: { text: string; art: AbzeichenArt | (string & {}) }) {
   const theme = useTheme();
-  const [flaeche, schrift] = ABZEICHEN[art];
+  const [flaeche, schrift] = abzeichenFarben(art);
   return (
     <View style={[styles.abzeichen, { backgroundColor: theme[flaeche] }]}>
       <ThemedText
@@ -242,6 +251,133 @@ export function Fehler({ text }: { text: string }) {
   );
 }
 
+/** Überschrift über einem Feld oder Abschnitt. */
+export function Etikett({ text }: { text: string }) {
+  return (
+    <ThemedText type="label" themeColor="textSecondary">
+      {text}
+    </ThemedText>
+  );
+}
+
+/** Auswahl als Reihe von Chips, z. B. Sitzungsart oder Wiederholung. */
+export function Chips<T extends string>({
+  optionen,
+  wert,
+  aendern,
+  beschriftung,
+}: {
+  optionen: readonly { wert: T; text: string }[];
+  wert: T | undefined;
+  aendern: (wert: T) => void;
+  beschriftung: string;
+}) {
+  const theme = useTheme();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={beschriftung} style={styles.chips}>
+      {optionen.map((o) => {
+        const aktiv = o.wert === wert;
+        return (
+          <Pressable
+            key={o.wert}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: aktiv }}
+            onPress={() => aendern(o.wert)}
+            style={({ pressed }) => [
+              styles.chip,
+              {
+                borderColor: aktiv ? theme.text : theme.backgroundSelected,
+                backgroundColor: aktiv ? theme.text : theme.flaeche,
+              },
+              pressed && { opacity: 0.7 },
+            ]}
+          >
+            <ThemedText type="small" style={{ color: aktiv ? theme.background : theme.text }}>
+              {o.text}
+            </ThemedText>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Rundes Symbol als Knopf, z. B. die Pfeile im Kalender. */
+export function SymbolKnopf({
+  zeichen,
+  beschriftung,
+  hinweis,
+  onPress,
+  onLongPress,
+}: {
+  zeichen: ZeichenName;
+  beschriftung: string;
+  hinweis?: string;
+  onPress: () => void;
+  onLongPress?: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={beschriftung}
+      accessibilityHint={hinweis}
+      onPress={onPress}
+      onLongPress={onLongPress}
+      hitSlop={6}
+      style={({ pressed }) => [
+        styles.symbolKnopf,
+        { borderColor: theme.backgroundSelected, backgroundColor: theme.flaeche },
+        pressed && { opacity: 0.6 },
+      ]}
+    >
+      <Zeichen name={zeichen} groesse={18} />
+    </Pressable>
+  );
+}
+
+/** Blatt, das von unten hereinfährt: Details und Formulare über der Seite. */
+export function Blatt({
+  sichtbar,
+  titel,
+  schliessen,
+  children,
+}: {
+  sichtbar: boolean;
+  titel: string;
+  schliessen: () => void;
+  children: ReactNode;
+}) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal
+      visible={sichtbar}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={schliessen}
+    >
+      <View style={{ flex: 1, backgroundColor: theme.background }}>
+        <View style={[styles.blattKopf, { borderColor: theme.backgroundSelected }]}>
+          <ThemedText type="subtitle" accessibilityRole="header" style={{ flex: 1 }}>
+            {titel}
+          </ThemedText>
+          <SymbolKnopf zeichen="schliessen" beschriftung="Schließen" onPress={schliessen} />
+        </View>
+        <ScrollView
+          contentContainerStyle={[
+            styles.seite,
+            { paddingTop: Spacing.three, paddingBottom: insets.bottom + Spacing.five },
+          ]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.inhalt}>{children}</View>
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
 const styles = StyleSheet.create({
   seite: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.six, alignItems: "center" },
   inhalt: { width: "100%", maxWidth: MaxContentWidth, gap: Spacing.three },
@@ -267,6 +403,31 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     alignSelf: "flex-start",
+  },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  chip: {
+    minHeight: 36,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    justifyContent: "center",
+  },
+  symbolKnopf: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  blattKopf: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   leer: {
     borderWidth: 1,

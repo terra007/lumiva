@@ -1,21 +1,18 @@
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { useColorScheme as useRNColorScheme } from "react-native";
 
+const nichts = () => () => {};
+
 /**
- * To support static rendering, this value needs to be re-calculated on the client side for web
+ * Für statisches Rendern: Auf dem Server und beim ersten Rendern im Browser hell,
+ * danach das Schema des Geräts.
  */
 export function useColorScheme() {
-  const [hasHydrated, setHasHydrated] = useState(false);
-
-  useEffect(() => {
-    setHasHydrated(true);
-  }, []);
-
+  const hydriert = useSyncExternalStore(
+    nichts,
+    () => true,
+    () => false,
+  );
   const colorScheme = useRNColorScheme();
-
-  if (hasHydrated) {
-    return colorScheme;
-  }
-
-  return "light";
+  return hydriert ? colorScheme : "light";
 }

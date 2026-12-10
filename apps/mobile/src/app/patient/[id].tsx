@@ -1,18 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Fragment } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
-import {
-  Abzeichen,
-  type AbzeichenArt,
-  Fehler,
-  Karte,
-  Laden,
-  Seite,
-  Trenner,
-  Zeichen,
-} from "@/components/ui";
+import { Abzeichen, Fehler, Karte, Knopf, Laden, Seite, Trenner, Zeichen } from "@/components/ui";
 import { Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import {
@@ -24,11 +15,10 @@ import {
   uhrzeit,
   wienDatum,
 } from "@/lib/format";
+import type { Termin } from "@/lib/termine";
 import { useTRPC } from "@/lib/trpc";
 
 const TAG = 24 * 60 * 60_000;
-
-type Termin = { id: string; beginn: Date; status: string; sitzungsart: string };
 
 export default function Patient() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -113,6 +103,13 @@ export default function Patient() {
           </Pressable>
         ) : null}
       </Karte>
+      <Knopf
+        text="Termin vereinbaren"
+        art="zweit"
+        onPress={() =>
+          router.push({ pathname: "/kalender", params: { patient: id, zeit: String(Date.now()) } })
+        }
+      />
       <Termine titel="Kommende Termine" termine={kommend.slice(0, 6)} leer="Keine geplant." />
       <Termine titel="Letzte Sitzungen" termine={vergangen.slice(0, 6)} leer="Noch keine." />
       <ThemedText type="small" themeColor="textSecondary">
@@ -146,7 +143,7 @@ function Termine({ titel, termine, leer }: { titel: string; termine: Termin[]; l
                     {t.sitzungsart}
                   </ThemedText>
                 </View>
-                <Abzeichen text={STATUS[t.status] ?? t.status} art={t.status as AbzeichenArt} />
+                <Abzeichen text={STATUS[t.status] ?? t.status} art={t.status} />
               </View>
             </Fragment>
           ))}

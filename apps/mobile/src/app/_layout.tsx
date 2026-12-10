@@ -1,6 +1,6 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useColorScheme } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Anmelden } from "@/components/anmelden";
@@ -14,15 +14,19 @@ SplashScreen.preventAutoHideAsync();
 export default function Wurzel() {
   const schema = useColorScheme();
   const { data: sitzung, isPending, refetch } = authClient.useSession();
+  // Nur beim ersten Laden warten. Später lädt die Sitzung z. B. nach dem Passwort neu; dann darf die
+  // Anmeldung nicht verschwinden, sonst geht der Schritt „Code aus der App“ verloren.
+  const [bereit, setBereit] = useState(false);
+  if (!isPending && !bereit) setBereit(true);
   useEffect(() => {
-    if (!isPending) SplashScreen.hideAsync();
-  }, [isPending]);
+    if (bereit) SplashScreen.hideAsync();
+  }, [bereit]);
 
   return (
     <SafeAreaProvider>
       <ThemeProvider value={schema === "dark" ? DarkTheme : DefaultTheme}>
         <ApiProvider>
-          {isPending ? (
+          {!bereit ? (
             <Laden />
           ) : !sitzung ? (
             <Anmelden />
