@@ -24,6 +24,22 @@ export function sitzungsCookie(): string {
   return client.getCookie?.() ?? "";
 }
 
+/**
+ * Anfrage an den LUMIVA-Server mit Anmeldung. Im Browser schickt er Cookie und Origin selbst;
+ * die native App schickt das Cookie als Kopf und „x-lumiva-app“ statt Origin (Schutz vor CSRF,
+ * siehe apps/web/src/server/herkuenfte.ts).
+ */
+export function apiFetch(pfad: string, init: RequestInit = {}): Promise<Response> {
+  const kopf = new Headers(init.headers);
+  if (Platform.OS !== "web") {
+    kopf.set("x-lumiva-app", "1");
+    const cookie = sitzungsCookie();
+    if (cookie) kopf.set("cookie", cookie);
+  }
+  const url = pfad.startsWith("http") ? pfad : `${apiUrl()}${pfad}`;
+  return fetch(url, { ...init, headers: kopf, credentials: "include" });
+}
+
 /** Fehler von better-auth als deutsche Meldung, wie in der Web-App. */
 export function authFehler(error: { code?: string; status: number }): string {
   if (error.status === 429) return "Zu viele Versuche. Bitte warte eine Minute.";

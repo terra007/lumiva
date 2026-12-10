@@ -29,7 +29,8 @@ export default function Patient() {
   const p = useQuery(trpc.patienten.details.queryOptions({ id }));
   const ich = useQuery(trpc.praxis.ich.queryOptions());
   // Die Assistenz sieht keine Akteninhalte; die API lehnt es ohnehin ab.
-  const darfAkte = ich.data?.praxis?.rolle !== undefined && ich.data.praxis.rolle !== "assistenz";
+  const rolle = ich.data?.praxis?.rolle;
+  const darfAkte = rolle !== undefined && rolle !== "assistenz";
   const termine = useQuery(
     trpc.termine.zeitraum.queryOptions({
       patientId: id,

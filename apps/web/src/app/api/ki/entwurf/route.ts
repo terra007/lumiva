@@ -2,10 +2,10 @@ import { createCaller, nutzerMeldung } from "@lumiva/api";
 import { MAX_AUDIO_BYTES } from "@lumiva/api/ki";
 import { TRPCError } from "@trpc/server";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
-import { herkuenfte } from "@/server/herkuenfte";
+import { corsKoepfe, freigegeben } from "@/server/herkuenfte";
 import { kontextAus } from "@/server/lumiva";
 
-const ERLAUBT = new Set(herkuenfte());
+const METHODEN = "POST, OPTIONS";
 
 /**
  * Schutz vor CSRF. Erlaubt sind:
@@ -18,30 +18,16 @@ const ERLAUBT = new Set(herkuenfte());
 function herkunftErlaubt(req: Request): boolean {
   const herkunft = req.headers.get("origin");
   if (herkunft === null) return req.headers.get("x-lumiva-app") === "1";
-  if (ERLAUBT.has(herkunft)) return true;
+  if (freigegeben(herkunft)) return true;
   const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
   // „Origin: null“ (z. B. aus einer Sandbox) ist keine Adresse: ablehnen statt abstürzen.
   return !!host && URL.canParse(herkunft) && new URL(herkunft).host === host;
 }
 
-/** CORS-Köpfe für freigegebene Herkünfte; diese Route läuft nicht durch den Proxy. */
-function corsKoepfe(req: Request): Record<string, string> {
-  const herkunft = req.headers.get("origin");
-  if (herkunft === null || !ERLAUBT.has(herkunft)) return {};
-  return {
-    "Access-Control-Allow-Origin": herkunft,
-    "Access-Control-Allow-Credentials": "true",
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "content-type, cookie, x-lumiva-app",
-    Vary: "Origin",
-  };
-}
-
 export function OPTIONS(req: Request) {
-  const kopf = corsKoepfe(req);
   return new Response(null, {
-    status: "Access-Control-Allow-Origin" in kopf ? 204 : 403,
-    headers: kopf,
+    status: freigegeben(req.headers.get("origin")) ? 204 : 403,
+    headers: corsKoepfe(req, METHODEN),
   });
 }
 
@@ -51,7 +37,7 @@ export function OPTIONS(req: Request) {
  */
 export async function POST(req: Request) {
   const antwort = await entwurf(req);
-  for (const [k, v] of Object.entries(corsKoepfe(req))) antwort.headers.set(k, v);
+  for (const [k, v] of Object.entries(corsKoepfe(req, METHODEN))) antwort.headers.set(k, v);
   return antwort;
 }
 

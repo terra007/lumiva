@@ -4,7 +4,18 @@ import { useState } from "react";
 import { View } from "react-native";
 import { Diktat, type Entwurf } from "@/components/diktat";
 import { ThemedText } from "@/components/themed-text";
-import { Abzeichen, Chips, Eingabe, Fehler, Karte, Knopf, Laden, Trenner } from "@/components/ui";
+import {
+  Abzeichen,
+  Chips,
+  Eingabe,
+  Etikett,
+  Fehler,
+  Karte,
+  Knopf,
+  Laden,
+  Reihe,
+  Trenner,
+} from "@/components/ui";
 import { Spacing } from "@/constants/theme";
 import { bestaetigen } from "@/lib/bestaetigen";
 import { fehlerText, formatDatum, uhrzeit, wienDatum } from "@/lib/format";
@@ -12,8 +23,17 @@ import type { Termin } from "@/lib/termine";
 import { useTRPC } from "@/lib/trpc";
 
 type Eintrag = Ausgaben["doku"]["liste"][number];
-type Art = "erstgespraech" | "verlauf" | "abschluss" | "notiz";
+type Art = Eintrag["art"];
 type Ansicht = "zusammenfassungen" | "transkripte" | "papierkorb";
+
+const ANSICHT: Record<Ansicht, { titel: string; leer: string }> = {
+  zusammenfassungen: { titel: "Einträge", leer: "Noch keine Einträge." },
+  transkripte: {
+    titel: "Transkripte",
+    leer: "Noch keine Transkripte. Sie entstehen mit „Diktat aufnehmen“ oder „Sitzung aufnehmen“.",
+  },
+  papierkorb: { titel: "Papierkorb", leer: "Der Papierkorb ist leer." },
+};
 
 const DOKU_ART: Record<Art, string> = {
   erstgespraech: "Erstgespräch",
@@ -42,25 +62,26 @@ export function Doku({
 }) {
   const trpc = useTRPC();
   const liste = useQuery(trpc.doku.liste.queryOptions({ patientId }));
-  const ki = useQuery(trpc.ki.verfuegbar.queryOptions());
+  // Ob die KI eingerichtet ist, ändert sich nur mit der Server-Konfiguration.
+  const ki = useQuery({
+    ...trpc.ki.verfuegbar.queryOptions(),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
   const [ansicht, setAnsicht] = useState<Ansicht>("zusammenfassungen");
 
   if (liste.isPending) return <Laden />;
   if (liste.error) return <Fehler text={fehlerText(liste.error)} />;
   const aktiv = liste.data.filter((e) => !e.geloeschtAm);
-  const sichtbar =
-    ansicht === "papierkorb"
-      ? liste.data.filter((e) => e.geloeschtAm)
-      : ansicht === "transkripte"
-        ? aktiv.filter((e) => e.transkript)
-        : aktiv;
-  const anzahl = (n: number) => (n > 0 ? ` ${n}` : "");
+  const gruppen: Record<Ansicht, Eintrag[]> = {
+    zusammenfassungen: aktiv,
+    transkripte: aktiv.filter((e) => e.transkript),
+    papierkorb: liste.data.filter((e) => e.geloeschtAm),
+  };
+  const sichtbar = gruppen[ansicht];
 
   return (
     <View style={{ gap: Spacing.two }}>
-      <ThemedText type="label" themeColor="textSecondary">
-        Dokumentation
-      </ThemedText>
+      <Etikett text="Dokumentation" />
       <NeuerEintrag
         patientId={patientId}
         sitzungen={sitzungen}
@@ -70,17 +91,11 @@ export function Doku({
       />
       <Chips
         beschriftung="Einträge"
-        optionen={[
-          { wert: "zusammenfassungen", text: `Einträge${anzahl(aktiv.length)}` },
-          {
-            wert: "transkripte",
-            text: `Transkripte${anzahl(aktiv.filter((e) => e.transkript).length)}`,
-          },
-          {
-            wert: "papierkorb",
-            text: `Papierkorb${anzahl(liste.data.length - aktiv.length)}`,
-          },
-        ]}
+        optionen={(Object.keys(ANSICHT) as Ansicht[]).map((a) => ({
+          wert: a,
+          text:
+            gruppen[a].length > 0 ? `${ANSICHT[a].titel} ${gruppen[a].length}` : ANSICHT[a].titel,
+        }))}
         wert={ansicht}
         aendern={setAnsicht}
       />
@@ -92,11 +107,7 @@ export function Doku({
       )}
       {sichtbar.length === 0 ? (
         <ThemedText type="small" themeColor="textSecondary">
-          {ansicht === "transkripte"
-            ? "Noch keine Transkripte. Sie entstehen mit „Diktat aufnehmen“ oder „Sitzung aufnehmen“."
-            : ansicht === "papierkorb"
-              ? "Der Papierkorb ist leer."
-              : "Noch keine Einträge."}
+          {ANSICHT[ansicht].leer}
         </ThemedText>
       ) : (
         <Karte style={{ gap: 12 }}>
@@ -104,6 +115,7 @@ export function Doku({
             <View key={`${ansicht}-${e.id}`} style={{ gap: Spacing.two }}>
               {i > 0 && <Trenner />}
               <EintragAnzeige
+                patientId={patientId}
                 eintrag={e}
                 feld={ansicht === "transkripte" ? "transkript" : "inhalt"}
               />
@@ -229,20 +241,21 @@ function NeuerEintrag({
   );
 }
 
-function EintragAnzeige({ eintrag: e, feld }: { eintrag: Eintrag; feld: "inhalt" | "transkript" }) {
+function EintragAnzeige({
+  patientId,
+  eintrag: e,
+  feld,
+}: {
+  patientId: string;
+  eintrag: Eintrag;
+  feld: "inhalt" | "transkript";
+}) {
   const trpc = useTRPC();
   const qc = useQueryClient();
   const text = (feld === "transkript" ? e.transkript : e.inhalt) ?? "";
   const [entwurf, setEntwurf] = useState<string | null>(null);
-  const neuLaden = () => qc.invalidateQueries(trpc.doku.liste.pathFilter());
-  const bearbeiten = useMutation(
-    trpc.doku.bearbeiten.mutationOptions({
-      onSuccess: () => {
-        setEntwurf(null);
-        neuLaden();
-      },
-    }),
-  );
+  const neuLaden = () => qc.invalidateQueries(trpc.doku.liste.queryFilter({ patientId }));
+  const bearbeiten = useMutation(trpc.doku.bearbeiten.mutationOptions({ onSuccess: neuLaden }));
   const loeschen = useMutation(trpc.doku.loeschen.mutationOptions({ onSuccess: neuLaden }));
   const wiederherstellen = useMutation(
     trpc.doku.wiederherstellen.mutationOptions({ onSuccess: neuLaden }),
@@ -279,7 +292,7 @@ function EintragAnzeige({ eintrag: e, feld }: { eintrag: Eintrag; feld: "inhalt"
         />
       )}
       {fehler && <Fehler text={fehlerText(fehler)} />}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: Spacing.two }}>
+      <Reihe>
         {e.geloeschtAm ? (
           <Knopf
             text="Wiederherstellen"
@@ -309,12 +322,17 @@ function EintragAnzeige({ eintrag: e, feld }: { eintrag: Eintrag; feld: "inhalt"
             <Knopf
               text="Speichern"
               deaktiviert={bearbeiten.isPending || (feld === "inhalt" && !entwurf.trim())}
-              onPress={() => bearbeiten.mutate({ id: e.id, [feld]: entwurf })}
+              onPress={() =>
+                bearbeiten.mutate(
+                  { id: e.id, [feld]: entwurf },
+                  { onSuccess: () => setEntwurf(null) },
+                )
+              }
             />
             <Knopf text="Abbrechen" art="zweit" onPress={() => setEntwurf(null)} />
           </>
         )}
-      </View>
+      </Reihe>
     </View>
   );
 }
