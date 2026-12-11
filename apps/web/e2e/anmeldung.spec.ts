@@ -73,6 +73,12 @@ test("Face ID einrichten und damit ohne Passwort und Code anmelden", async ({ pa
     },
   });
 
+  // Noch nicht eingerichtet: kein Face-ID-Knopf, nur der Hinweis (sonst fragt iOS nach einem
+  // Passkey von einem anderen Gerät).
+  await page.goto("/anmelden");
+  await expect(page.getByRole("button", { name: "Schon eingerichtet?" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mit Face ID anmelden" })).toHaveCount(0);
+
   await registrieren(page, "Mag. Face Test");
   await praxisAnlegen(page, "Praxis Face");
   await page.goto("/einstellungen");
