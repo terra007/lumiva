@@ -1,4 +1,4 @@
-import type { inferRouterOutputs } from "@trpc/server";
+import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "./router";
 import { appRouter } from "./router";
 import { createCallerFactory } from "./trpc";
@@ -20,4 +20,5 @@ export { VERSICHERUNGSTRAEGER } from "./routers/patienten";
 export { type Kontext, nutzerMeldung, type Rolle, ZWEI_FAKTOR_FEHLT } from "./trpc";
 /** Antworten aller Prozeduren, z. B. `Ausgaben["termine"]["zeitraum"]` für die App. */
 export type Ausgaben = inferRouterOutputs<AppRouter>;
+export type Eingaben = inferRouterInputs<AppRouter>;
 export const createCaller = createCallerFactory(appRouter);

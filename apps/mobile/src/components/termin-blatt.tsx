@@ -1,7 +1,7 @@
 import { wienDatum, wienZuDate } from "@lumiva/domain";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { Spacing } from "@/constants/theme";
 import { bestaetigen } from "@/lib/bestaetigen";
@@ -9,38 +9,26 @@ import { centAus, datumMitTag, euro, fehlerText, formatDatum, STATUS, uhrzeit } 
 import { type Termin, termineNeuLaden } from "@/lib/termine";
 import { useTRPC } from "@/lib/trpc";
 import { DatumWahl, UhrzeitFeld } from "./datum-zeit";
+import { KassierenKnopf } from "./kassieren";
 import { ThemedText } from "./themed-text";
 import { Abzeichen, Blatt, Eingabe, Etikett, Fehler, Knopf, Trenner } from "./ui";
 
-/**
- * Details eines Termins: Status setzen, verschieben, löschen.
- * `zusatz` nimmt Knöpfe wie „Kassieren“ auf.
- */
+/** Details eines Termins: Status setzen, kassieren, verschieben, löschen. */
 export function TerminBlatt({
   termin,
   schliessen,
-  zusatz,
 }: {
   termin: Termin | undefined;
   schliessen: () => void;
-  zusatz?: ReactNode;
 }) {
   return (
     <Blatt sichtbar={termin !== undefined} titel="Termin" schliessen={schliessen}>
-      {termin && <Inhalt key={termin.id} termin={termin} schliessen={schliessen} zusatz={zusatz} />}
+      {termin && <Inhalt key={termin.id} termin={termin} schliessen={schliessen} />}
     </Blatt>
   );
 }
 
-function Inhalt({
-  termin: t,
-  schliessen,
-  zusatz,
-}: {
-  termin: Termin;
-  schliessen: () => void;
-  zusatz?: ReactNode;
-}) {
+function Inhalt({ termin: t, schliessen }: { termin: Termin; schliessen: () => void }) {
   const trpc = useTRPC();
   const qc = useQueryClient();
   const [ausfall, setAusfall] = useState("");
@@ -94,7 +82,7 @@ function Inhalt({
         {t.bezahltAm && <Abzeichen text={`Bezahlt am ${formatDatum(t.bezahltAm)}`} art="akzent" />}
         {t.serieId && <Abzeichen text="Serie" art="geplant" />}
       </View>
-      {zusatz}
+      <KassierenKnopf terminId={t.id} kassieren={t.kassieren} />
       {fehler && <Fehler text={fehlerText(fehler)} />}
 
       {/* Bezahlte Sitzungen bleiben, wie sie sind; sonst stimmt die Zahlung nicht mehr. */}
