@@ -5,7 +5,7 @@ import { createTRPCContext } from "@trpc/tanstack-react-query";
 import { type ReactNode, useState } from "react";
 import superjson from "superjson";
 import { apiUrl } from "./api-url";
-import { sitzungsCookie } from "./auth";
+import { apiFetch } from "./auth";
 
 export const { TRPCProvider, useTRPC } = createTRPCContext<AppRouter>();
 
@@ -19,13 +19,7 @@ export function ApiProvider({ children }: { children: ReactNode }) {
         httpBatchLink({
           url: `${apiUrl()}/api/trpc`,
           transformer: superjson,
-          headers() {
-            const cookie = sitzungsCookie();
-            return cookie ? { cookie } : {};
-          },
-          fetch(url, options) {
-            return fetch(url, { ...options, credentials: "include" });
-          },
+          fetch: (url, options) => apiFetch(String(url), options as RequestInit),
         }),
       ],
     }),

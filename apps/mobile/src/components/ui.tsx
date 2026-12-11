@@ -260,6 +260,11 @@ export function Etikett({ text }: { text: string }) {
   );
 }
 
+/** Knöpfe nebeneinander, bei Platzmangel umgebrochen. */
+export function Reihe({ children }: { children: ReactNode }) {
+  return <View style={styles.chips}>{children}</View>;
+}
+
 /** Auswahl als Reihe von Chips, z. B. Sitzungsart oder Wiederholung. */
 export function Chips<T extends string>({
   optionen,

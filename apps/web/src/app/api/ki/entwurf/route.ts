@@ -2,18 +2,47 @@ import { createCaller, nutzerMeldung } from "@lumiva/api";
 import { MAX_AUDIO_BYTES } from "@lumiva/api/ki";
 import { TRPCError } from "@trpc/server";
 import { getHTTPStatusCodeFromError } from "@trpc/server/http";
+import { corsKoepfe, freigegeben } from "@/server/herkuenfte";
 import { kontextAus } from "@/server/lumiva";
+
+const METHODEN = "POST, OPTIONS";
+
+/**
+ * Schutz vor CSRF. Erlaubt sind:
+ * - die eigene Seite (Origin gleich Host), wie bei Server-Aktionen;
+ * - die freigegebenen Herkünfte, z. B. die Expo-Webvorschau der App (LUMIVA_HERKUENFTE);
+ * - die native App: Sie schickt kein Origin, dafür den Kopf „x-lumiva-app“. Ein Formular auf
+ *   fremden Seiten kann keine eigenen Köpfe setzen, und fetch mit eigenem Kopf braucht einen
+ *   Preflight, den OPTIONS unten nur freigegebenen Herkünften erlaubt.
+ */
+function herkunftErlaubt(req: Request): boolean {
+  const herkunft = req.headers.get("origin");
+  if (herkunft === null) return req.headers.get("x-lumiva-app") === "1";
+  if (freigegeben(herkunft)) return true;
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+  // „Origin: null“ (z. B. aus einer Sandbox) ist keine Adresse: ablehnen statt abstürzen.
+  return !!host && URL.canParse(herkunft) && new URL(herkunft).host === host;
+}
+
+export function OPTIONS(req: Request) {
+  return new Response(null, {
+    status: freigegeben(req.headers.get("origin")) ? 204 : 403,
+    headers: corsKoepfe(req, METHODEN),
+  });
+}
 
 /**
  * Aufnahme hochladen, Doku-Entwurf zurück. Als Route statt Server-Aktion, weil Aufnahmen
  * größer sind als das Limit für Server-Aktionen. Die Aufnahme bleibt nur im Speicher.
  */
 export async function POST(req: Request) {
-  // Wie bei Server-Aktionen: nur Anfragen von der eigenen Seite (Schutz vor CSRF).
-  const herkunft = req.headers.get("origin");
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  // „Origin: null“ (z. B. aus einer Sandbox) ist keine Adresse: ablehnen statt abstürzen.
-  if (!herkunft || !host || !URL.canParse(herkunft) || new URL(herkunft).host !== host) {
+  const antwort = await entwurf(req);
+  for (const [k, v] of Object.entries(corsKoepfe(req, METHODEN))) antwort.headers.set(k, v);
+  return antwort;
+}
+
+async function entwurf(req: Request): Promise<Response> {
+  if (!herkunftErlaubt(req)) {
     return Response.json({ fehler: "Anfrage nicht erlaubt." }, { status: 403 });
   }
   // Erst Anmeldung prüfen, dann lesen: Sonst könnte jeder ohne Konto große Anfragen schicken,
