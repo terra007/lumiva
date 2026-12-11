@@ -43,6 +43,12 @@
           "enableBackgroundRecording": false,
           "enableBackgroundPlayback": false
         }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "LUMIVA sperrt sich mit Face ID, damit niemand anderer die Praxisdaten sieht."
+        }
       ]
     ],
     "experiments": {
