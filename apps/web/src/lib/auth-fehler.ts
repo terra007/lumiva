@@ -36,6 +36,8 @@ export function authFehler(error: { code?: string; status: number }): string {
     case "PREVIOUSLY_REGISTERED":
     case "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED":
       return "Dieses Gerät ist schon eingerichtet.";
+    case "ZWEI_FAKTOR_FUER_PASSKEY":
+      return "Richte zuerst die Zwei-Faktor-Anmeldung ein.";
     case "SESSION_NOT_FRESH":
       return "Melde dich zur Sicherheit kurz ab und wieder an, dann richte Face ID ein.";
     case "PASSKEY_NOT_FOUND":

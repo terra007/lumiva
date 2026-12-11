@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Auth, authErstellen, geraetName } from "./auth";
 import { kontextErstellen } from "./kontext";
+import { cookies } from "./test-hilfen";
 
 /*
  * Anmelden mit Passkey (Face ID), durchgespielt mit einem Authenticator in Software: ein
@@ -117,12 +118,13 @@ class Geraet {
 
 /** Ein Browser: schickt Anfragen an den Auth-Handler und behält die Cookies. */
 class Browser {
-  glas = new Map<string, string>();
+  kopf = new Headers();
   constructor(private auth: Auth) {}
 
   async rufe(pfad: string, body?: unknown) {
-    const kopf = new Headers({ origin: HERKUNFT, "user-agent": IPHONE });
-    if (this.glas.size) kopf.set("cookie", [...this.glas].map(([n, w]) => `${n}=${w}`).join("; "));
+    const kopf = new Headers(this.kopf);
+    kopf.set("origin", HERKUNFT);
+    kopf.set("user-agent", IPHONE);
     if (body) kopf.set("content-type", "application/json");
     const antwort = await this.auth.handler(
       new Request(`${HERKUNFT}/api/auth${pfad}`, {
@@ -131,18 +133,9 @@ class Browser {
         body: body ? JSON.stringify(body) : undefined,
       }),
     );
-    for (const zeile of antwort.headers.getSetCookie()) {
-      const [paar = ""] = zeile.split("; ");
-      const [name = "", wert = ""] = paar.split("=", 2);
-      if (wert === "" || /max-age=0/i.test(zeile)) this.glas.delete(name);
-      else this.glas.set(name, wert);
-    }
+    this.kopf = cookies(antwort, this.kopf);
     const text = await antwort.text();
     return { status: antwort.status, json: text ? JSON.parse(text) : null };
-  }
-
-  kopf() {
-    return new Headers({ cookie: [...this.glas].map(([n, w]) => `${n}=${w}`).join("; ") });
   }
 }
 
@@ -167,8 +160,6 @@ async function neuAngemeldet() {
     password: "passwort-mit-laenge",
   });
   expect(status).toBe(200);
-  // In LUMIVA immer eingerichtet, bevor die Einstellungen erreichbar sind (siehe trpc.ts).
-  await db.update(schema.user).set({ twoFactorEnabled: true });
   return browser;
 }
 
@@ -180,6 +171,16 @@ describe("Anmelden mit Face ID (Passkey)", () => {
     expect((await fremd.rufe("/passkey/generate-register-options")).status).toBe(401);
 
     browser = await neuAngemeldet();
+    // Ohne Zwei-Faktor-Anmeldung kein Passkey: sonst ein Zugang ohne Code für jeden mit Passwort.
+    const ohne = await browser.rufe("/passkey/generate-register-options");
+    expect(ohne.status).toBe(403);
+    expect(ohne.json.code).toBe("ZWEI_FAKTOR_FUER_PASSKEY");
+    const ohneAbschluss = await browser.rufe("/passkey/verify-registration", {
+      response: iphone.registrieren("egal"),
+    });
+    expect(ohneAbschluss.json.code).toBe("ZWEI_FAKTOR_FUER_PASSKEY");
+    await db.update(schema.user).set({ twoFactorEnabled: true });
+
     const { status, json } = await browser.rufe("/passkey/generate-register-options");
     expect(status).toBe(200);
     expect(json.rp).toEqual({ id: "localhost", name: "LUMIVA" });
@@ -216,7 +217,7 @@ describe("Anmelden mit Face ID (Passkey)", () => {
     const kontext = await kontextErstellen({
       db,
       auth,
-      headers: neu.kopf(),
+      headers: neu.kopf,
       hauptschluessel: neuerSchluessel(),
     });
     expect(kontext.benutzer?.zweiFaktor).toBe(true);
@@ -229,7 +230,7 @@ describe("Anmelden mit Face ID (Passkey)", () => {
       response: iphone.anmelden(optionen.json.challenge, UP),
     });
     expect(status).not.toBe(200);
-    expect(neu.glas.has("better-auth.session_token")).toBe(false);
+    expect(neu.kopf.get("cookie")).not.toContain("session_token");
   });
 
   it("lehnt einen fremden Schlüssel unter der richtigen Kennung ab", async () => {

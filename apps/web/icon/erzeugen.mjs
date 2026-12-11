@@ -9,7 +9,11 @@ const rund = voll.replace(
   '<rect width="512" height="512"',
   '<rect width="512" height="512" rx="112"',
 );
-const png = (svg, groesse) => sharp(Buffer.from(svg)).resize(groesse, groesse).png().toBuffer();
+const png = (svg, groesse) =>
+  sharp(Buffer.from(svg))
+    .resize(groesse, groesse)
+    .png({ compressionLevel: 9, adaptiveFiltering: true })
+    .toBuffer();
 const ziel = (pfad) => new URL(`../${pfad}`, import.meta.url);
 
 writeFileSync(ziel("src/app/icon.svg"), rund);

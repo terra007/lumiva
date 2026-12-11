@@ -102,12 +102,15 @@ function PasswortAendern() {
  * Hinzufügen geht nur kurz nach der Anmeldung (Server: `freshAge`, siehe packages/api/src/auth.ts).
  */
 function PasskeysVerwalten() {
-  const { data: passkeys, refetch } = authClient.useListPasskeys();
+  const { data: passkeys } = authClient.useListPasskeys();
   const [meldung, setMeldung] = useState<string | null>(null);
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
 
-  async function ausfuehren(aktion: () => Promise<{ error: AuthFehler | null }>, erfolg: string) {
+  async function ausfuehren(
+    aktion: () => Promise<{ error: Parameters<typeof authFehler>[0] | null }>,
+    erfolg: string,
+  ) {
     setFehler(null);
     setMeldung(null);
     setLaeuft(true);
@@ -115,7 +118,6 @@ function PasskeysVerwalten() {
     setLaeuft(false);
     if (error) return setFehler(authFehler(error));
     setMeldung(erfolg);
-    refetch();
   }
 
   return (
@@ -179,8 +181,6 @@ function PasskeysVerwalten() {
     </div>
   );
 }
-
-type AuthFehler = Parameters<typeof authFehler>[0];
 
 function ZweiFaktorVerwalten() {
   const router = useRouter();

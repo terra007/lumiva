@@ -3,7 +3,7 @@ import { passkey } from "@better-auth/passkey";
 import { type Datenbank, schema } from "@lumiva/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { twoFactor } from "better-auth/plugins";
 
 /** Eine E-Mail an einen Benutzer. Nur Text, nie Gesundheitsdaten. */
@@ -35,6 +35,14 @@ export async function registrierungMoeglich(db: Datenbank, offen = false): Promi
   return !vorhanden;
 }
 
+/** Meldung, wenn jemand ohne Zwei-Faktor-Anmeldung einen Passkey hinzufügen will. */
+export const ZWEI_FAKTOR_FUER_PASSKEY = "ZWEI_FAKTOR_FUER_PASSKEY";
+
+const PASSKEY_HINZUFUEGEN = new Set([
+  "/passkey/generate-register-options",
+  "/passkey/verify-registration",
+]);
+
 /** Gültigkeit des Links zum Zurücksetzen des Passworts. */
 export const PASSWORT_LINK_MINUTEN = 30;
 
@@ -46,6 +54,7 @@ export function authErstellen({
   mailSenden,
   registrierungOffen = false,
 }: AuthOptionen) {
+  const adresse = new URL(baseURL);
   return betterAuth({
     appName: "LUMIVA",
     secret,
@@ -96,6 +105,18 @@ export function authErstellen({
             message: "Der Zwei-Faktor-Code ist bei jeder Anmeldung nötig.",
           });
         }
+        // Passkeys nur mit eingerichteter Zwei-Faktor-Anmeldung: Sonst könnte jemand, der nur das
+        // Passwort kennt, sich in der Lücke (vor dem Einrichten, nach „Auf neues Handy umziehen“
+        // oder nach dem Zurücksetzen) einen bleibenden Zugang ohne Code anlegen.
+        if (PASSKEY_HINZUFUEGEN.has(ctx.path)) {
+          const sitzung = await getSessionFromCtx(ctx);
+          if (sitzung && !sitzung.user.twoFactorEnabled) {
+            throw new APIError("FORBIDDEN", {
+              code: ZWEI_FAKTOR_FUER_PASSKEY,
+              message: "Richte zuerst die Zwei-Faktor-Anmeldung ein.",
+            });
+          }
+        }
         if (!ctx.path.startsWith("/sign-up")) return;
         if (await registrierungMoeglich(db, registrierungOffen)) return;
         throw new APIError("FORBIDDEN", {
@@ -124,9 +145,9 @@ export function authErstellen({
       // (NIST SP 800-63B, Abschnitt 5.1.9, mehrfaktorielle kryptografische Authentifizierung).
       // Deshalb verlangt better-auth nach dem Passkey keinen Zwei-Faktor-Code mehr.
       passkey({
-        rpID: new URL(baseURL).hostname,
+        rpID: adresse.hostname,
         rpName: "LUMIVA",
-        origin: new URL(baseURL).origin,
+        origin: adresse.origin,
         authenticatorSelection: { residentKey: "required", userVerification: "required" },
         // Bezeichnung für die Liste in den Einstellungen. Nicht vom Browser als `name` übergeben:
         // Den nimmt das Plugin auch als Kontonamen im Schlüsselbund.

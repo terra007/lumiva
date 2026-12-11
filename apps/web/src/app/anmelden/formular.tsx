@@ -73,7 +73,7 @@ export function AnmeldeFormular({
     setLaeuft(true);
     try {
       const antwort = await authClient.signIn.passkey();
-      if (antwort?.error) return setFehler(authFehler(antwort.error));
+      if (antwort.error) return setFehler(authFehler(antwort.error));
       weiter();
     } finally {
       setLaeuft(false);

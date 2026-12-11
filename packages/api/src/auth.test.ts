@@ -4,6 +4,7 @@ import { neuerSchluessel } from "@lumiva/db/crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type Auth, authErstellen, type Mail, registrierungMoeglich } from "./auth";
 import { kontextErstellen } from "./kontext";
+import { cookies } from "./test-hilfen";
 
 /** TOTP nach RFC 6238 (SHA-1, 6 Stellen, 30 s), wie jede Authenticator-App. */
 function totp(base32: string, zeit = Date.now()): string {
@@ -17,23 +18,6 @@ function totp(base32: string, zeit = Date.now()): string {
   const h = createHmac("sha1", schluessel).update(zaehler).digest();
   const o = (h[h.length - 1] ?? 0) & 15;
   return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
-/** Cookies aus einer Antwort für die nächste Anfrage, wie ein Browser. */
-function cookies(antwort: Response, bisher = new Headers()): Headers {
-  const glas = new Map(
-    (bisher.get("cookie") ?? "")
-      .split("; ")
-      .filter(Boolean)
-      .map((c) => c.split("=", 2) as [string, string]),
-  );
-  for (const zeile of antwort.headers.getSetCookie()) {
-    const [paar = "", ...attribute] = zeile.split("; ");
-    const [name = "", wert = ""] = paar.split("=", 2);
-    if (attribute.some((a) => /^max-age=0$/i.test(a)) || wert === "") glas.delete(name);
-    else glas.set(name, wert);
-  }
-  return new Headers({ cookie: [...glas].map(([n, w]) => `${n}=${w}`).join("; ") });
 }
 
 const email = "therapeut@test.at";
