@@ -1,4 +1,5 @@
-// Erzeugt alle App-Symbole aus icon/lumiva.svg: `node icon/erzeugen.mjs` im Ordner apps/web.
+// Erzeugt alle Symbole aus icon/lumiva.svg, für die Web-App und die App (apps/mobile):
+// `node icon/erzeugen.mjs` im Ordner apps/web.
 // Das „L.“ greift die Wortmarke „LUMIVA.“ auf, der Punkt ist das warme Licht.
 import { readFileSync, writeFileSync } from "node:fs";
 import sharp from "sharp";
@@ -36,4 +37,32 @@ kopf.writeUInt16LE(32, 12); // Bit je Pixel
 kopf.writeUInt32LE(bild.length, 14);
 kopf.writeUInt32LE(22, 18); // Beginn der Bilddaten
 writeFileSync(ziel("src/app/favicon.ico"), Buffer.concat([kopf, bild]));
+// App (Expo, apps/mobile/assets/images). Vorgaben: https://docs.expo.dev/develop/user-interface/app-icons/
+const app = (name) => new URL(`../../mobile/assets/images/${name}`, import.meta.url);
+// iOS: 1024 px, randlos und ohne Transparenz; die Ecken rundet iOS selbst.
+writeFileSync(
+  app("icon.png"),
+  await sharp(Buffer.from(voll)).resize(1024, 1024).flatten().removeAlpha().png().toBuffer(),
+);
+// Android (adaptives Symbol): Grund und Motiv getrennt, das Motiv auf 85 % verkleinert,
+// damit es in jeder Maske (Kreis, Tropfen, Quadrat) im sicheren Kreis (66 von 108 dp) bleibt.
+const motiv = voll.replace(/<rect [^>]*\/>/, "");
+const verkleinert = (svg) =>
+  svg
+    .replace(
+      "</defs>",
+      '</defs><g transform="translate(256 256) scale(0.85) translate(-256 -256)">',
+    )
+    .replace("</svg>", "</g></svg>");
+const grund = voll.replace(/<circle [^>]*\/>|<path [^>]*\/>/g, "");
+// Einfarbig für „Designfarben“ ab Android 13: nur „L.“, ohne Schein; die Farbe setzt Android.
+const einfarbig = motiv
+  .replace(/<circle [^>]*url\(#schein\)[^>]*\/>/, "")
+  .replace(/url\(#(buchstabe|punkt)\)/g, "#ffffff");
+writeFileSync(app("android-icon-background.png"), await png(grund, 512));
+writeFileSync(app("android-icon-foreground.png"), await png(verkleinert(motiv), 512));
+writeFileSync(app("android-icon-monochrome.png"), await png(verkleinert(einfarbig), 432));
+// Startbild: das Motiv ohne Grund auf dunklem Hintergrund (app.json, expo-splash-screen).
+writeFileSync(app("splash-icon.png"), await png(motiv, 1024));
+writeFileSync(app("favicon.png"), await png(rund, 48));
 console.log("Symbole erzeugt.");
