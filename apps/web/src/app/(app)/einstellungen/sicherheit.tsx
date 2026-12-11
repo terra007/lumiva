@@ -4,13 +4,15 @@ import { useState } from "react";
 import { FehlerHinweis } from "@/components/fehler-hinweis";
 import { authClient } from "@/lib/auth-client";
 import { authFehler } from "@/lib/auth-fehler";
+import { datumIso, formatDatum } from "@/lib/format";
 
-/** Eigenes Konto: Passwort ändern und Zwei-Faktor-Anmeldung verwalten. Für jede Rolle. */
+/** Eigenes Konto: Passwort, Face ID und Zwei-Faktor-Anmeldung verwalten. Für jede Rolle. */
 export function Sicherheit() {
   return (
     <section className="karte flex flex-col gap-6">
       <h2 className="karten-titel">Anmeldung und Sicherheit</h2>
       <PasswortAendern />
+      <PasskeysVerwalten />
       <ZweiFaktorVerwalten />
     </section>
   );
@@ -92,6 +94,91 @@ function PasswortAendern() {
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Passkeys: Anmelden mit Face ID, Touch ID oder Windows Hello statt Passwort und Code.
+ * Hinzufügen geht nur kurz nach der Anmeldung (Server: `freshAge`, siehe packages/api/src/auth.ts).
+ */
+function PasskeysVerwalten() {
+  const { data: passkeys } = authClient.useListPasskeys();
+  const [meldung, setMeldung] = useState<string | null>(null);
+  const [fehler, setFehler] = useState<string | null>(null);
+  const [laeuft, setLaeuft] = useState(false);
+
+  async function ausfuehren(
+    aktion: () => Promise<{ error: Parameters<typeof authFehler>[0] | null }>,
+    erfolg: string,
+  ) {
+    setFehler(null);
+    setMeldung(null);
+    setLaeuft(true);
+    const { error } = await aktion();
+    setLaeuft(false);
+    if (error) return setFehler(authFehler(error));
+    setMeldung(erfolg);
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <h3 className="font-medium">Anmelden mit Face ID</h3>
+      <p className="text-muted text-sm">
+        Auf diesem Gerät meldest du dich dann mit Face ID, Touch ID oder Windows Hello an, ohne
+        Passwort und Code. Richte es auf jedem Gerät ein, das du verwendest.
+      </p>
+      {passkeys && passkeys.length > 0 && (
+        <ul aria-label="Eingerichtete Geräte" className="flex flex-col gap-2 text-sm">
+          {passkeys.map((p) => (
+            <li key={p.id} className="flex items-center justify-between gap-3">
+              <span>
+                {p.name || "Gerät"}
+                {p.createdAt && (
+                  <span className="text-muted">
+                    {" "}
+                    · seit {formatDatum(datumIso(new Date(p.createdAt)))}
+                  </span>
+                )}
+              </span>
+              <button
+                type="button"
+                className="verweis"
+                disabled={laeuft}
+                onClick={() =>
+                  ausfuehren(
+                    () => authClient.passkey.deletePasskey({ id: p.id }),
+                    "Entfernt. Mit diesem Gerät geht die Anmeldung nur mehr mit Passwort und Code.",
+                  )
+                }
+              >
+                Entfernen
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <FehlerHinweis text={fehler} />
+      {meldung && (
+        <p role="status" className="text-sm">
+          {meldung}
+        </p>
+      )}
+      <div>
+        <button
+          type="button"
+          className="knopf-zweit"
+          disabled={laeuft}
+          onClick={() =>
+            ausfuehren(
+              () => authClient.passkey.addPasskey(),
+              "Eingerichtet. Beim nächsten Mal meldest du dich hier mit Face ID an.",
+            )
+          }
+        >
+          {laeuft ? "Einen Moment …" : "Face ID auf diesem Gerät einrichten"}
+        </button>
+      </div>
+    </div>
   );
 }
 

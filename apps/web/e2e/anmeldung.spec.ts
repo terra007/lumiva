@@ -58,6 +58,37 @@ test("Konto erstellen, Praxis anlegen, abmelden und mit Code wieder anmelden", a
   await expect(page.getByText("Praxis Test · Inhaber")).toBeVisible();
 });
 
+test("Face ID einrichten und damit ohne Passwort und Code anmelden", async ({ page }) => {
+  // Chromium spielt ein Gerät mit Face ID nach (WebAuthn-Domain der DevTools).
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+
+  await registrieren(page, "Mag. Face Test");
+  await praxisAnlegen(page, "Praxis Face");
+  await page.goto("/einstellungen");
+  await page.getByRole("button", { name: "Face ID auf diesem Gerät einrichten" }).click();
+  await expect(page.getByText("Eingerichtet. Beim nächsten Mal")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Eingerichtete Geräte" }).locator("li")).toHaveCount(
+    1,
+  );
+
+  await page.getByRole("button", { name: "Abmelden" }).click();
+  await expect(page).toHaveURL(/\/anmelden$/);
+  await page.getByRole("button", { name: "Mit Face ID anmelden" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText("Praxis Face · Inhaber")).toBeVisible();
+});
+
 test("Passwort vergessen: Link per E-Mail, neues Passwort, Anmeldung mit Code", async ({
   page,
 }) => {

@@ -476,3 +476,27 @@ export const twoFactor = pgTable(
   },
   (t) => [index().on(t.userId)],
 );
+
+/**
+ * Passkeys zum Anmelden mit Face ID, Touch ID oder Windows Hello (better-auth, Plugin passkey).
+ * Gespeichert ist nur der öffentliche Schlüssel; der private bleibt im Gerät bzw. Schlüsselbund.
+ */
+export const passkey = pgTable(
+  "passkey",
+  {
+    id: text().primaryKey(),
+    name: text(),
+    publicKey: text().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    credentialID: text().notNull().unique(),
+    counter: integer().notNull(),
+    deviceType: text().notNull(),
+    backedUp: boolean().notNull(),
+    transports: text(),
+    createdAt: timestamp({ withTimezone: true }).defaultNow(),
+    aaguid: text(),
+  },
+  (t) => [index().on(t.userId)],
+);

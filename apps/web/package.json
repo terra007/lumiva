@@ -10,6 +10,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.18",
     "@lumiva/api": "workspace:*",
     "@lumiva/db": "workspace:*",
     "@lumiva/domain": "workspace:*",

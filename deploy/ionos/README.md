@@ -117,9 +117,15 @@ Auf einem neuen Server: Schritte 2 und 3 wie oben, aber vorher die gesicherte `.
   `docker compose up -d` ausführen. Ohne Postfach fehlt der Link auf der Anmeldeseite.
 - **Passwort zurücksetzen ohne E-Mail:** `sudo ./passwort-zuruecksetzen.sh name@example.at`
 - **Zwei-Faktor-Anmeldung** ist für alle Konten Pflicht. Hat jemand Handy und
-  Wiederherstellungscodes verloren: `sudo ./zwei-faktor-zuruecksetzen.sh name@example.at`. Danach
-  meldet er sich mit dem Passwort an und richtet die Authenticator-App neu ein. Vorher sicher
+  Wiederherstellungscodes verloren: `sudo ./zwei-faktor-zuruecksetzen.sh name@example.at`. Das
+  entfernt auch seine Passkeys (Face ID). Danach meldet er sich mit dem Passwort an und richtet die
+  Authenticator-App neu ein. Vorher sicher
   klären, dass die Anfrage wirklich von ihm kommt (Rückruf unter der bekannten Nummer).
+- **Als App am iPhone:** `https://deine-domain` in Safari öffnen → Teilen → „Zum Home-Bildschirm“.
+  LUMIVA startet dann mit eigenem Symbol und ohne Browserleiste. Unter Einstellungen → „Anmeldung
+  und Sicherheit“ → „Face ID auf diesem Gerät einrichten“; danach genügt beim Anmelden Face ID.
+  Passkeys gelten nur für die Domain, unter der sie eingerichtet wurden: Nach einem Umzug auf eine
+  andere Domain (`BETTER_AUTH_URL`) Face ID neu einrichten.
 - **Zugriff aufs Server-Konto** nur für dich; SSH-Schlüssel nicht weitergeben.
 
 ## KI und Datenschutz
