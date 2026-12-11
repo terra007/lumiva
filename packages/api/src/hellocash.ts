@@ -1,3 +1,5 @@
+import type { Zahlungsart } from "@lumiva/domain";
+
 /**
  * Schmale Anbindung an die Registrierkasse helloCash, API v2
  * (https://myhellocash.com/docs/api). Belege werden dort RKSV-konform signiert.
@@ -20,9 +22,7 @@ function basis(): string {
 
 export type Abruf = typeof fetch;
 
-/** Zahlungsarten, die jede helloCash-Kasse kennt („built-in types“). */
-export const ZAHLUNGSARTEN = ["Bar", "Bankomat", "Kreditkarte"] as const;
-export type Zahlungsart = (typeof ZAHLUNGSARTEN)[number];
+export { ZAHLUNGSARTEN, type Zahlungsart } from "@lumiva/domain";
 
 export class HellocashFehler extends Error {
   constructor(

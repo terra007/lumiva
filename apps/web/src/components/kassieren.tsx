@@ -1,15 +1,9 @@
 "use client";
-import type { Zahlungsart } from "@lumiva/api";
+import { ZAHLUNGSART_TEXT, ZAHLUNGSARTEN } from "@lumiva/domain";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { euro } from "@/lib/format";
 import { type KassierErgebnis, type KassierZiel, kassieren } from "@/server/aktionen";
-
-const ARTEN: { art: Zahlungsart; text: string }[] = [
-  { art: "Bar", text: "Bar" },
-  { art: "Bankomat", text: "Bankomatkarte" },
-  { art: "Kreditkarte", text: "Kreditkarte" },
-];
 
 /**
  * „Kassieren“: fragt die Zahlungsart, bucht den Beleg in der Registrierkasse helloCash und zeigt
@@ -66,7 +60,7 @@ export function Kassieren({
                   Karte wählen. LUMIVA bucht den Beleg in helloCash.
                 </p>
                 <div className="flex flex-col gap-2">
-                  {ARTEN.map(({ art, text: beschriftung }) => (
+                  {ZAHLUNGSARTEN.map((art) => (
                     <button
                       key={art}
                       type="button"
@@ -78,7 +72,7 @@ export function Kassieren({
                         setLaeuft(false);
                       }}
                     >
-                      {beschriftung}
+                      {ZAHLUNGSART_TEXT[art]}
                     </button>
                   ))}
                 </div>
