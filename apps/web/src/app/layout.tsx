@@ -10,7 +10,10 @@ export const metadata: Metadata = {
 };
 
 // Farbe der Statusleiste passend zum Hintergrund (globals.css), hell und dunkel.
+// „cover“: Erst damit meldet iOS die Höhe des Home-Balkens (env(safe-area-inset-bottom)); ohne
+// lag die Menüleiste unten am iPhone halb unter dem Balken.
 export const viewport: Viewport = {
+  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#fbfaf7" },
     { media: "(prefers-color-scheme: dark)", color: "#12151c" },
@@ -20,7 +23,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="de-AT" className="h-full antialiased">
-      <body className="flex min-h-full flex-col">{children}</body>
+      {/* Quer gehalten: nicht unter die Kamera-Aussparung (viewportFit „cover“). */}
+      <body className="flex min-h-full flex-col pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+        {children}
+      </body>
     </html>
   );
 }
