@@ -97,7 +97,7 @@ export function Navigation({
       </aside>
 
       {/* Handy: oben schmale Leiste, unten die wichtigsten Bereiche */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-line border-b bg-background/85 px-4 py-3 backdrop-blur md:hidden">
+      <header className="sticky top-0 z-30 flex items-center justify-between border-line border-b bg-background/85 px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 backdrop-blur md:hidden">
         <Link href="/" className="font-semibold text-lg tracking-tight">
           LUMIVA<span className="text-akzent">.</span>
         </Link>
