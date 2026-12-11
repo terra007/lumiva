@@ -4,6 +4,7 @@ import { useState } from "react";
 import { FehlerHinweis } from "@/components/fehler-hinweis";
 import { authClient } from "@/lib/auth-client";
 import { authFehler } from "@/lib/auth-fehler";
+import { faceIdMerken } from "@/lib/face-id-merker";
 import { datumIso, formatDatum } from "@/lib/format";
 
 /** Eigenes Konto: Passwort, Face ID und Zwei-Faktor-Anmeldung verwalten. Für jede Rolle. */
@@ -110,6 +111,7 @@ function PasskeysVerwalten() {
   async function ausfuehren(
     aktion: () => Promise<{ error: Parameters<typeof authFehler>[0] | null }>,
     erfolg: string,
+    danach?: () => void,
   ) {
     setFehler(null);
     setMeldung(null);
@@ -118,6 +120,7 @@ function PasskeysVerwalten() {
     setLaeuft(false);
     if (error) return setFehler(authFehler(error));
     setMeldung(erfolg);
+    danach?.();
   }
 
   return (
@@ -125,7 +128,9 @@ function PasskeysVerwalten() {
       <h3 className="font-medium">Anmelden mit Face ID</h3>
       <p className="text-muted text-sm">
         Auf diesem Gerät meldest du dich dann mit Face ID, Touch ID oder Windows Hello an, ohne
-        Passwort und Code. Richte es auf jedem Gerät ein, das du verwendest.
+        Passwort und Code. Richte es auf jedem Gerät ein, das du verwendest; am iPhone in der App
+        vom Home-Bildschirm. Das iPhone nennt es „Passkey“ und fragt, ob es ihn sichern soll:
+        „Fortfahren“, dann Face ID.
       </p>
       {passkeys && passkeys.length > 0 && (
         <ul aria-label="Eingerichtete Geräte" className="flex flex-col gap-2 text-sm">
@@ -148,6 +153,8 @@ function PasskeysVerwalten() {
                   ausfuehren(
                     () => authClient.passkey.deletePasskey({ id: p.id }),
                     "Entfernt. Mit diesem Gerät geht die Anmeldung nur mehr mit Passwort und Code.",
+                    // Letzter Passkey weg: Die Anmeldeseite bietet Face ID nicht mehr an.
+                    passkeys.length === 1 ? () => faceIdMerken(false) : undefined,
                   )
                 }
               >
@@ -172,6 +179,7 @@ function PasskeysVerwalten() {
             ausfuehren(
               () => authClient.passkey.addPasskey(),
               "Eingerichtet. Beim nächsten Mal meldest du dich hier mit Face ID an.",
+              () => faceIdMerken(true),
             )
           }
         >

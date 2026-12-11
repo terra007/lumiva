@@ -5,6 +5,7 @@ import { useState } from "react";
 import { FehlerHinweis } from "@/components/fehler-hinweis";
 import { authClient } from "@/lib/auth-client";
 import { authFehler } from "@/lib/auth-fehler";
+import { faceIdMerken, useFaceIdEingerichtet } from "@/lib/face-id-merker";
 
 type Modus = "anmelden" | "registrieren" | "code" | "wiederherstellung";
 
@@ -20,6 +21,7 @@ export function AnmeldeFormular({
   const [modus, setModus] = useState<Modus>("anmelden");
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
+  const faceId = useFaceIdEingerichtet();
 
   function weiter() {
     // Die Seiten leiten selbst weiter: zum Einrichten der Zwei-Faktor-Anmeldung oder der Praxis.
@@ -73,7 +75,16 @@ export function AnmeldeFormular({
     setLaeuft(true);
     try {
       const antwort = await authClient.signIn.passkey();
-      if (antwort.error) return setFehler(authFehler(antwort.error));
+      if (antwort.error) {
+        // Passkey am Server entfernt (Einstellungen oder Zurücksetzen): Knopf wieder ausblenden.
+        if (
+          "code" in antwort.error &&
+          ["PASSKEY_NOT_FOUND", "AUTHENTICATION_FAILED"].includes(antwort.error.code)
+        )
+          faceIdMerken(false);
+        return setFehler(authFehler(antwort.error));
+      }
+      faceIdMerken(true);
       weiter();
     } finally {
       setLaeuft(false);
@@ -109,7 +120,7 @@ export function AnmeldeFormular({
           ))}
         </div>
       ) : null}
-      {modus === "anmelden" && (
+      {modus === "anmelden" && faceId && (
         <>
           <button type="button" className="knopf" disabled={laeuft} onClick={mitPasskey}>
             Mit Face ID anmelden
@@ -178,6 +189,14 @@ export function AnmeldeFormular({
                 : "Anmelden"}
         </button>
       </form>
+      {modus === "anmelden" && !faceId && (
+        <p className="text-muted text-xs">
+          Face ID richtest du nach der Anmeldung ein: Einstellungen → Anmeldung und Sicherheit.{" "}
+          <button type="button" className="verweis" disabled={laeuft} onClick={mitPasskey}>
+            Schon eingerichtet?
+          </button>
+        </p>
+      )}
       {modus === "anmelden" && passwortVergessen && (
         <Link href="/passwort-vergessen" className="verweis self-start text-sm">
           Passwort vergessen?
