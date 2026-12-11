@@ -1,5 +1,6 @@
-// Schaltet die Zwei-Faktor-Anmeldung eines Benutzers ab und beendet alle seine Anmeldungen.
-// Notfall, wenn Handy und Wiederherstellungscodes weg sind. Beim nächsten Anmelden mit dem
+// Schaltet die Zwei-Faktor-Anmeldung eines Benutzers ab, entfernt seine Passkeys (Face ID) und
+// beendet alle seine Anmeldungen. Notfall, wenn Handy und Wiederherstellungscodes weg sind:
+// Der Passkey auf dem verlorenen Handy darf danach nicht mehr hineinlassen. Beim nächsten Anmelden mit dem
 // Passwort muss er sie neu einrichten (in LUMIVA Pflicht).
 //
 // Aufruf: E-Mail als letztes Argument. Auf dem Server über deploy/ionos/zwei-faktor-zuruecksetzen.sh.
@@ -39,6 +40,9 @@ async function zuruecksetzen() {
     ]);
     if (!benutzer) throw new Abbruch(`Kein Benutzer mit der E-Mail ${email}.`);
     await abfrage(`delete from two_factor where user_id = $1`, [benutzer.id]);
+    const passkeys = await abfrage(`delete from passkey where user_id = $1 returning id`, [
+      benutzer.id,
+    ]);
     await abfrage(
       `update "user" set two_factor_enabled = false, updated_at = now() where id = $1`,
       [benutzer.id],
@@ -47,7 +51,7 @@ async function zuruecksetzen() {
       benutzer.id,
     ]);
     console.log(
-      `Zwei-Faktor-Anmeldung für ${email} zurückgesetzt, ${beendet.length} Anmeldung(en) beendet.`,
+      `Zwei-Faktor-Anmeldung für ${email} zurückgesetzt, ${passkeys.length} Passkey(s) entfernt, ${beendet.length} Anmeldung(en) beendet.`,
     );
   } finally {
     await schliessen();

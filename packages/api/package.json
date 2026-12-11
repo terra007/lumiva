@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@better-auth/expo": "1.7.18",
+    "@better-auth/passkey": "1.7.18",
     "@lumiva/db": "workspace:*",
     "@lumiva/domain": "workspace:*",
     "@trpc/server": "11.25.0",

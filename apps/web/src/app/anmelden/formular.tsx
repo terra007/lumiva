@@ -67,6 +67,19 @@ export function AnmeldeFormular({
     }
   }
 
+  /** Passkey mit Face ID, Touch ID oder Windows Hello. Gilt allein als zwei Faktoren (siehe auth.ts). */
+  async function mitPasskey() {
+    setFehler(null);
+    setLaeuft(true);
+    try {
+      const antwort = await authClient.signIn.passkey();
+      if (antwort?.error) return setFehler(authFehler(antwort.error));
+      weiter();
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
   const zweiterFaktor = modus === "code" || modus === "wiederherstellung";
   return (
     <div className="karte flex flex-col gap-5">
@@ -96,6 +109,14 @@ export function AnmeldeFormular({
           ))}
         </div>
       ) : null}
+      {modus === "anmelden" && (
+        <>
+          <button type="button" className="knopf" disabled={laeuft} onClick={mitPasskey}>
+            Mit Face ID anmelden
+          </button>
+          <p className="text-center text-muted text-xs">oder mit Passwort</p>
+        </>
+      )}
       <form key={modus} onSubmit={absenden} className="flex flex-col gap-4">
         {zweiterFaktor ? (
           <label className="etikett">
@@ -143,7 +164,11 @@ export function AnmeldeFormular({
           </>
         )}
         <FehlerHinweis text={fehler} />
-        <button type="submit" className="knopf" disabled={laeuft}>
+        <button
+          type="submit"
+          className={modus === "anmelden" ? "knopf-zweit" : "knopf"}
+          disabled={laeuft}
+        >
           {laeuft
             ? "Einen Moment …"
             : modus === "registrieren"

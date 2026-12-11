@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Zwei-Faktor-Anmeldung eines LUMIVA-Benutzers zurücksetzen, wenn Handy und
-# Wiederherstellungscodes verloren sind. Beendet zugleich alle seine Anmeldungen.
+# Wiederherstellungscodes verloren sind. Entfernt zugleich seine Passkeys (Face ID) und beendet
+# alle seine Anmeldungen.
 # Vorher sicher klären, dass die Anfrage wirklich von ihm kommt (Rückruf unter bekannter Nummer).
 # Im Ordner deploy/ionos:
 #   sudo ./zwei-faktor-zuruecksetzen.sh name@example.at

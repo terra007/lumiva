@@ -25,6 +25,22 @@ export function authFehler(error: { code?: string; status: number }): string {
     case "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE":
     case "INVALID_TWO_FACTOR_COOKIE":
       return "Die Anmeldung ist abgelaufen. Bitte gib E-Mail und Passwort noch einmal ein.";
+    // Passkeys (Face ID, Touch ID, Windows Hello)
+    case "AUTH_CANCELLED":
+    case "REGISTRATION_CANCELLED":
+    case "ERROR_CEREMONY_ABORTED":
+      return "Abgebrochen. Du kannst es gleich noch einmal versuchen.";
+    // Safari meldet so den Abbruch, aber auch: auf diesem Gerät gibt es noch keinen Passkey.
+    case "ERROR_PASSTHROUGH_SEE_CAUSE_PROPERTY":
+      return "Abgebrochen, oder Face ID ist auf diesem Gerät noch nicht eingerichtet. Dann melde dich mit Passwort an und richte es in den Einstellungen ein.";
+    case "PREVIOUSLY_REGISTERED":
+    case "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED":
+      return "Dieses Gerät ist schon eingerichtet.";
+    case "SESSION_NOT_FRESH":
+      return "Melde dich zur Sicherheit kurz ab und wieder an, dann richte Face ID ein.";
+    case "PASSKEY_NOT_FOUND":
+    case "AUTHENTICATION_FAILED":
+      return "Diese Anmeldung kennt LUMIVA nicht (mehr). Melde dich mit Passwort an und richte Face ID neu ein.";
     default:
       return "Das hat nicht geklappt. Bitte versuche es erneut.";
   }
