@@ -12,10 +12,9 @@ import { Sicherheit } from "./sicherheit";
 
 export default async function Einstellungen() {
   const lumiva = await praxisApi();
-  const [e, arten, orte] = await Promise.all([
+  const [e, arten] = await Promise.all([
     lumiva.praxis.einstellungen(),
     lumiva.praxis.sitzungsarten(),
-    lumiva.praxis.orte(),
   ]);
   const inhaber = e.rolle === "inhaber";
   const kasse = inhaber ? await lumiva.zahlungen.einstellungen() : null;
@@ -60,7 +59,7 @@ export default async function Einstellungen() {
               <textarea
                 name="orte"
                 rows={3}
-                defaultValue={orte.join("\n")}
+                defaultValue={e.terminOrte.join("\n")}
                 placeholder={"Wien\nEggendorf im Thale"}
                 className="eingabe"
               />

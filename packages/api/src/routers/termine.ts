@@ -13,7 +13,7 @@ import { and, asc, eq, gt, gte, lt, ne, notExists } from "drizzle-orm";
 import { z } from "zod";
 import { patientenFilter, patientLaden } from "../sichtbarkeit";
 import { inPraxis, router } from "../trpc";
-import { patientName, protokollieren } from "../werkzeuge";
+import { patientName, praxisOrte, protokollieren } from "../werkzeuge";
 import { bezahlteSitzungen, termineAufNote } from "../zahlungen";
 
 const MINUTE = 60_000;
@@ -90,7 +90,7 @@ async function ueberschneidendeTermine(
   const von = new Date(Math.min(...geplant.map((g) => g.beginn.getTime())));
   const bis = new Date(Math.max(...geplant.map((g) => g.ende.getTime())));
   const bestehend = await ctx.db
-    .select({ id: schema.termine.id, beginn: schema.termine.beginn, ende: schema.termine.ende })
+    .select({ beginn: schema.termine.beginn, ende: schema.termine.ende })
     .from(schema.termine)
     .where(
       and(
@@ -102,17 +102,13 @@ async function ueberschneidendeTermine(
         ohneTerminId ? ne(schema.termine.id, ohneTerminId) : undefined,
       ),
     );
-  return ueberschneidungen(geplant, bestehend).map(({ beginn, ende }) => ({ beginn, ende }));
+  return ueberschneidungen(geplant, bestehend);
 }
 
 /** Ort eines Termins: einer der Orte der Praxis oder keiner. */
 async function ortPruefen(ctx: Parameters<typeof patientLaden>[0], ort: string | null | undefined) {
   if (!ort) return null;
-  const [praxis] = await ctx.db
-    .select({ terminOrte: schema.praxen.terminOrte })
-    .from(schema.praxen)
-    .where(eq(schema.praxen.id, ctx.praxis.id));
-  if (!praxis?.terminOrte.includes(ort)) {
+  if (!(await praxisOrte(ctx.db, ctx.praxis.id)).includes(ort)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Diesen Ort gibt es in der Praxis nicht.",
@@ -162,17 +158,19 @@ export const termineRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const patient = await patientLaden(ctx, input.patientId);
-      const [art] = await ctx.db
-        .select()
-        .from(schema.sitzungsarten)
-        .where(
-          and(
-            eq(schema.sitzungsarten.id, input.sitzungsartId),
-            eq(schema.sitzungsarten.praxisId, ctx.praxis.id),
+      const [[art], ort] = await Promise.all([
+        ctx.db
+          .select()
+          .from(schema.sitzungsarten)
+          .where(
+            and(
+              eq(schema.sitzungsarten.id, input.sitzungsartId),
+              eq(schema.sitzungsarten.praxisId, ctx.praxis.id),
+            ),
           ),
-        );
+        ortPruefen(ctx, input.ort),
+      ]);
       if (!art) throw new TRPCError({ code: "NOT_FOUND", message: "Sitzungsart nicht gefunden." });
-      const ort = await ortPruefen(ctx, input.ort);
       const serieId = input.anzahl > 1 ? crypto.randomUUID() : null;
       // Wöchentlich nach Wiener Kalender, damit die Uhrzeit über die Zeitumstellung gleich bleibt.
       const startDatum = wienDatum(input.beginn);

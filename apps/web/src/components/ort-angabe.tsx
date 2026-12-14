@@ -9,20 +9,17 @@ const FARBEN = [
   "text-fuchsia-600 dark:text-fuchsia-400",
 ];
 
-/**
- * Kleines Ortssymbol in der Farbe des Orts. `text`: „kurz“ zeigt das erste Wort
- * („Eggendorf im Thale“ → „Eggendorf“), „lang“ den ganzen Namen, „keiner“ nur das Symbol.
- */
+/** Kleines Ortssymbol in der Farbe des Orts, mit Namen oder nur als Symbol (Name im Tooltip). */
 export function OrtAngabe({
   ort,
   orte,
-  text = "kurz",
+  nurSymbol = false,
   className = "",
 }: {
   ort: string | null | undefined;
   /** Alle Orte der Praxis, für die Farbe. */
   orte: string[];
-  text?: "kurz" | "lang" | "keiner";
+  nurSymbol?: boolean;
   className?: string;
 }) {
   if (!ort) return null;
@@ -32,9 +29,9 @@ export function OrtAngabe({
   return (
     <span className={`inline-flex min-w-0 items-center gap-0.5 ${className}`} title={ort}>
       <Zeichen name="ort" className={`size-3.5 shrink-0 ${farbe}`} />
-      <span className={text === "keiner" ? "sr-only" : "truncate"}>
+      <span className={nurSymbol ? "sr-only" : "truncate"}>
         <span className="sr-only">Ort: </span>
-        {text === "kurz" ? ort.split(/\s+/)[0] : ort}
+        {ort}
       </span>
     </span>
   );

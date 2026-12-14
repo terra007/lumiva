@@ -6,6 +6,7 @@ import {
   wienDatum,
   wienZuDate,
   wochenBeginn,
+  wochentag,
 } from "@lumiva/domain";
 import Link from "next/link";
 import { AktionsKnopf, Auswahl, Feld, Formular } from "@/components/formular";
@@ -43,25 +44,61 @@ const TAGE_LANG = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "S
 /** Im Monat zeigt ein Tag so viele Termine, der Rest steht als „+ n“ darunter. */
 const MONAT_TERMINE = 3;
 
+const monatJahr = new Intl.DateTimeFormat("de-AT", {
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const monatsName = (tag: string) => monatJahr.format(new Date(`${tag}T12:00:00Z`));
+
 type Ansicht = "tag" | "woche" | "monat";
-const ANSICHTEN: { wert: Ansicht; text: string }[] = [
-  { wert: "tag", text: "Tag" },
-  { wert: "woche", text: "Woche" },
-  { wert: "monat", text: "Monat" },
-];
-const NAVIGATION: Record<Ansicht, { zurueck: string; vor: string }> = {
-  tag: { zurueck: "Voriger Tag", vor: "Nächster Tag" },
-  woche: { zurueck: "Vorige Woche", vor: "Nächste Woche" },
-  monat: { zurueck: "Voriger Monat", vor: "Nächster Monat" },
+/** Je Ansicht: Beschriftung, gezeigte Tage [von, bis), Schritt für vor/zurück und Untertitel. */
+const ANSICHTEN: Record<
+  Ansicht,
+  {
+    text: string;
+    zurueck: string;
+    vor: string;
+    zeitraum: (am: string) => [string, string];
+    schritt: (am: string, richtung: 1 | -1) => string;
+    untertitel: (am: string) => string;
+  }
+> = {
+  tag: {
+    text: "Tag",
+    zurueck: "Voriger Tag",
+    vor: "Nächster Tag",
+    zeitraum: (am) => [am, tageAddieren(am, 1)],
+    schritt: (am, r) => tageAddieren(am, r),
+    untertitel: (am) => `${formatDatumLang(wienZuDate(am, "12:00"))} ${am.slice(0, 4)}`,
+  },
+  woche: {
+    text: "Woche",
+    zurueck: "Vorige Woche",
+    vor: "Nächste Woche",
+    zeitraum: (am) => [wochenBeginn(am), tageAddieren(wochenBeginn(am), 7)],
+    schritt: (am, r) => tageAddieren(wochenBeginn(am), 7 * r),
+    untertitel: (am) => {
+      const w = wochenBeginn(am);
+      return `${monatsName(tageAddieren(w, 3))} · ${formatDatum(w)} – ${formatDatum(tageAddieren(w, 6))}`;
+    },
+  },
+  // Ganze Wochen rund um den Monat, damit das Raster mit Montag beginnt und mit Sonntag endet.
+  monat: {
+    text: "Monat",
+    zurueck: "Voriger Monat",
+    vor: "Nächster Monat",
+    zeitraum: (am) => [
+      wochenBeginn(monatsBeginn(am)),
+      tageAddieren(wochenBeginn(tageAddieren(monatsBeginn(am, 1), -1)), 7),
+    ],
+    schritt: (am, r) => monatsBeginn(am, r),
+    untertitel: (am) => monatsName(monatsBeginn(am)),
+  },
 };
 
 const datumParam = (v: unknown) =>
   typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined;
-const wochentag = (tag: string) => (new Date(`${tag}T12:00:00Z`).getUTCDay() + 6) % 7;
-const monatsName = (tag: string) =>
-  new Intl.DateTimeFormat("de-AT", { month: "long", year: "numeric", timeZone: "UTC" }).format(
-    new Date(`${tag}T12:00:00Z`),
-  );
 
 export default async function Kalender({ searchParams }: PageProps<"/kalender">) {
   const q = await searchParams;
@@ -69,16 +106,8 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
   const ansicht: Ansicht = q.ansicht === "tag" || q.ansicht === "monat" ? q.ansicht : "woche";
   // „am“ ist der gezeigte Tag; „woche“ bleibt für ältere Verweise gültig.
   const am = datumParam(q.am) ?? datumParam(q.woche) ?? heute;
-  const woche = wochenBeginn(am);
   const monat = monatsBeginn(am);
-  // Gezeigte Tage: ein Tag, eine Woche oder ganze Wochen rund um den Monat.
-  const von = ansicht === "tag" ? am : ansicht === "woche" ? woche : wochenBeginn(monat);
-  const bis =
-    ansicht === "tag"
-      ? tageAddieren(am, 1)
-      : ansicht === "woche"
-        ? tageAddieren(woche, 7)
-        : tageAddieren(wochenBeginn(tageAddieren(monatsBeginn(am, 1), -1)), 7);
+  const [von, bis] = ANSICHTEN[ansicht].zeitraum(am);
   const tage: string[] = [];
   for (let t = von; t < bis; t = tageAddieren(t, 1)) tage.push(t);
 
@@ -103,24 +132,29 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
       : undefined;
   const link = (tag: string, extra = "", a: Ansicht = ansicht) =>
     `/kalender?${a === "woche" ? "" : `ansicht=${a}&`}am=${tag}${extra}`;
-  const schritt = (richtung: 1 | -1) =>
-    ansicht === "tag"
-      ? tageAddieren(am, richtung)
-      : ansicht === "woche"
-        ? tageAddieren(woche, 7 * richtung)
-        : monatsBeginn(am, richtung);
+  // Vorgeschlagener Tag für neue Einträge: heute, wenn sichtbar, sonst der erste gezeigte Tag.
+  const standardTag = heute >= von && heute < bis ? heute : ansicht === "monat" ? monat : von;
   // Vorschläge für „Neuer Termin“; ändert sich einer, wird das Formular neu aufgebaut.
-  const imZeitraum = heute >= von && heute < bis;
   const vorschlag = {
     patient: vorPatient,
-    datum:
-      vorDatum ?? (ansicht === "tag" ? am : imZeitraum ? heute : ansicht === "monat" ? monat : von),
+    datum: vorDatum ?? standardTag,
     uhrzeit: vorUhrzeit ?? "09:00",
   };
   const patientParam = vorPatient ? `&patient=${encodeURIComponent(vorPatient)}` : "";
   const feiertag = (tag: string) => frei.feiertage.find((f) => f.datum === tag);
   const abwesend = (tag: string) => frei.abwesenheiten.filter((a) => a.von <= tag && a.bis >= tag);
-  const amTag = (tag: string) => termine.filter((t) => datumIso(t.beginn) === tag);
+  // Einmal nach Tag gruppieren statt je Tag alle Termine zu durchsuchen.
+  const nachTag = new Map<string, typeof termine>();
+  for (const t of termine) {
+    const tag = datumIso(t.beginn);
+    nachTag.set(tag, [...(nachTag.get(tag) ?? []), t]);
+  }
+  const amTag = (tag: string) => nachTag.get(tag) ?? [];
+  /** Tooltip eines Termins: Zeit, Name, dann die übrigen Angaben. */
+  const terminTitel = (t: (typeof termine)[number], ...mehr: (string | null)[]) =>
+    [`${uhrzeit(t.beginn)}–${uhrzeit(t.ende)} ${t.patientName}`, ...mehr, t.ort]
+      .filter(Boolean)
+      .join(" · ");
   /** Hintergrund der Tagesspalte: Feiertag vor eigener Abwesenheit. */
   const tagKlasse = (tag: string) =>
     feiertag(tag)
@@ -136,33 +170,30 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
   const [jetztH, jetztM] = uhrzeit(new Date()).split(":").map(Number) as [number, number];
   const jetztTop =
     jetztH >= START && jetztH < ENDE ? (jetztH - START + jetztM / 60) * PX_PRO_STUNDE : null;
-  const untertitel =
-    ansicht === "tag"
-      ? `${formatDatumLang(wienZuDate(am, "12:00"))} ${am.slice(0, 4)}`
-      : ansicht === "woche"
-        ? `${monatsName(tageAddieren(woche, 3))} · ${formatDatum(woche)} – ${formatDatum(tageAddieren(woche, 6))}`
-        : monatsName(monat);
-  const rasterTage = ansicht === "monat" ? [] : tage;
+  const { zurueck, vor } = ANSICHTEN[ansicht];
 
   return (
     <div className="flex flex-col gap-6">
-      <Seitenkopf titel="Kalender" untertitel={<span className="tabular-nums">{untertitel}</span>}>
+      <Seitenkopf
+        titel="Kalender"
+        untertitel={<span className="tabular-nums">{ANSICHTEN[ansicht].untertitel(am)}</span>}
+      >
         <nav className="reiter" aria-label="Ansicht">
-          {ANSICHTEN.map((a) => (
+          {(Object.keys(ANSICHTEN) as Ansicht[]).map((a) => (
             <Link
-              key={a.wert}
-              href={link(am, patientParam, a.wert)}
-              aria-current={a.wert === ansicht ? "page" : undefined}
+              key={a}
+              href={link(am, patientParam, a)}
+              aria-current={a === ansicht ? "page" : undefined}
             >
-              {a.text}
+              {ANSICHTEN[a].text}
             </Link>
           ))}
         </nav>
         <Link
-          href={link(schritt(-1), patientParam)}
+          href={link(ANSICHTEN[ansicht].schritt(am, -1), patientParam)}
           className="knopf-symbol"
-          aria-label={NAVIGATION[ansicht].zurueck}
-          title={NAVIGATION[ansicht].zurueck}
+          aria-label={zurueck}
+          title={zurueck}
         >
           <Zeichen name="links" />
         </Link>
@@ -170,10 +201,10 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
           Heute
         </Link>
         <Link
-          href={link(schritt(1), patientParam)}
+          href={link(ANSICHTEN[ansicht].schritt(am, 1), patientParam)}
           className="knopf-symbol"
-          aria-label={NAVIGATION[ansicht].vor}
-          title={NAVIGATION[ansicht].vor}
+          aria-label={vor}
+          title={vor}
         >
           <Zeichen name="rechts" />
         </Link>
@@ -186,7 +217,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
       {orte.length > 1 && (
         <p className="-mt-3 flex flex-wrap gap-x-4 gap-y-1 text-muted text-xs">
           {orte.map((o) => (
-            <OrtAngabe key={o} ort={o} orte={orte} text="lang" />
+            <OrtAngabe key={o} ort={o} orte={orte} />
           ))}
         </p>
       )}
@@ -199,13 +230,14 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
               {tage.map((tag, i) => (
                 <li key={tag} className={`karte flex flex-col gap-2 p-4 ${tagKlasse(tag)}`}>
                   <div className="flex items-center gap-3">
-                    <Link
+                    <TagZahl
+                      tag={tag}
+                      heute={heute}
                       href={link(tag, patientParam, "tag")}
-                      aria-label={`${TAGE_LANG[i]} ${formatDatum(tag)} als Tag zeigen`}
-                      className={`flex size-9 shrink-0 items-center justify-center rounded-full font-semibold tabular-nums ${tag === heute ? "bg-akzent text-nacht ring-4 ring-akzent/20" : "bg-leiste"}`}
-                    >
-                      {Number(tag.slice(8, 10))}
-                    </Link>
+                      label={`${TAGE_LANG[i]} ${formatDatum(tag)} als Tag zeigen`}
+                      className="size-9"
+                      grund="bg-leiste"
+                    />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="font-medium text-sm">
                         {TAGE_LANG[i]}
@@ -233,7 +265,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                               {uhrzeit(t.beginn)}–{uhrzeit(t.ende)}
                             </span>
                             <span className="min-w-0 flex-1 truncate">{t.patientName}</span>
-                            <OrtAngabe ort={t.ort} orte={orte} className="text-xs" />
+                            <OrtAngabe ort={t.ort} orte={orte} nurSymbol />
                             <Zeichen name="rechts" className="size-4 opacity-60" />
                           </Link>
                         </li>
@@ -266,19 +298,16 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                       key={tag}
                       className={`flex min-h-16 min-w-0 flex-col gap-1 border-line border-b p-1 md:min-h-28 md:p-1.5 [&:not(:nth-child(7n+1))]:border-l ${tagKlasse(tag)} ${fremd ? "opacity-45" : ""}`}
                     >
-                      <Link
+                      <TagZahl
+                        tag={tag}
+                        heute={heute}
                         href={link(tag, patientParam, "tag")}
-                        aria-label={`${formatDatum(tag)} als Tag zeigen, ${liste.length} Termine`}
-                        aria-current={tag === heute ? "date" : undefined}
-                        className={`flex size-7 items-center justify-center self-center rounded-full font-semibold text-sm tabular-nums hover:bg-akzent/15 md:self-start ${tag === heute ? "bg-akzent text-nacht ring-4 ring-akzent/20 hover:bg-akzent" : ""}`}
-                      >
-                        {Number(tag.slice(8, 10))}
-                      </Link>
-                      {feiertag(tag) && (
-                        <span className="hidden truncate font-medium text-rose-700 text-xs md:block dark:text-rose-300">
-                          {feiertag(tag)?.name}
-                        </span>
-                      )}
+                        label={`${formatDatum(tag)} als Tag zeigen, ${liste.length} Termine`}
+                        className="size-7 self-center text-sm md:self-start"
+                      />
+                      <div className="hidden md:block">
+                        <TagHinweise feiertag={feiertag(tag)?.name} abwesend={abwesend(tag)} />
+                      </div>
                       {/* Handy: Punkte je Termin; größer: kurze Einträge. */}
                       {liste.length > 0 && (
                         <span className="flex flex-wrap justify-center gap-0.5 md:hidden">
@@ -295,14 +324,14 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                           <li key={t.id}>
                             <Link
                               href={link(am, `&termin=${t.id}#termin`)}
-                              title={`${uhrzeit(t.beginn)}–${uhrzeit(t.ende)} ${t.patientName}${t.ort ? ` · ${t.ort}` : ""}`}
+                              title={terminTitel(t)}
                               className={`flex items-center gap-1 rounded px-1 py-0.5 text-[11px] leading-tight ${terminKlasse(t)}`}
                             >
                               <span className="font-semibold tabular-nums">
                                 {uhrzeit(t.beginn)}
                               </span>
                               <span className="min-w-0 flex-1 truncate">{t.patientName}</span>
-                              <OrtAngabe ort={t.ort} orte={orte} text="keiner" />
+                              <OrtAngabe ort={t.ort} orte={orte} nurSymbol />
                             </Link>
                           </li>
                         ))}
@@ -324,16 +353,16 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
             </div>
           )}
 
-          {rasterTage.length > 0 && (
+          {ansicht !== "monat" && (
             <div
               className={`karte self-stretch overflow-x-auto p-0 ${ansicht === "woche" ? "hidden md:block" : ""}`}
             >
               <div
-                className={`grid ${rasterTage.length > 1 ? "min-w-[640px]" : ""}`}
-                style={{ gridTemplateColumns: `52px repeat(${rasterTage.length}, minmax(0, 1fr))` }}
+                className={`grid ${tage.length > 1 ? "min-w-[640px]" : ""}`}
+                style={{ gridTemplateColumns: `52px repeat(${tage.length}, minmax(0, 1fr))` }}
               >
                 <div className="sticky top-0 border-line border-b" />
-                {rasterTage.map((t) => (
+                {tage.map((t) => (
                   <div
                     key={t}
                     className={`flex min-w-0 flex-col items-center gap-0.5 border-line border-b border-l px-1 py-2 text-center text-sm ${tagKlasse(t)}`}
@@ -341,14 +370,13 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                     <span className="text-muted text-xs uppercase tracking-wide">
                       {(ansicht === "tag" ? TAGE_LANG : TAGE)[wochentag(t)]}
                     </span>
-                    <Link
+                    <TagZahl
+                      tag={t}
+                      heute={heute}
                       href={link(t, patientParam, "tag")}
-                      aria-label={`${formatDatum(t)} als Tag zeigen`}
-                      className={`flex size-8 items-center justify-center rounded-full font-semibold tabular-nums hover:bg-akzent/15 ${t === heute ? "bg-akzent text-nacht ring-4 ring-akzent/20 hover:bg-akzent" : ""}`}
-                      aria-current={t === heute ? "date" : undefined}
-                    >
-                      {Number(t.slice(8, 10))}
-                    </Link>
+                      label={`${formatDatum(t)} als Tag zeigen`}
+                      className="size-8"
+                    />
                     <TagHinweise feiertag={feiertag(t)?.name} abwesend={abwesend(t)} />
                   </div>
                 ))}
@@ -363,7 +391,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                     </span>
                   ))}
                 </div>
-                {rasterTage.map((tag) => (
+                {tage.map((tag) => (
                   <div
                     key={tag}
                     className={`relative border-line border-l ${tagKlasse(tag)}`}
@@ -412,7 +440,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                         <Link
                           key={t.id}
                           href={link(am, `&termin=${t.id}#termin`)}
-                          title={`${uhrzeit(t.beginn)}–${uhrzeit(t.ende)} ${t.patientName} · ${t.sitzungsart}${t.ort ? ` · ${t.ort}` : ""}`}
+                          title={terminTitel(t, t.sitzungsart)}
                           className={`absolute z-10 flex flex-wrap content-start items-center gap-x-1 overflow-hidden rounded-lg border-current/20 border-l-[3px] px-1.5 py-1 text-xs leading-tight shadow-sm transition hover:z-20 hover:shadow-md ${terminKlasse(t)}`}
                           // Sich überschneidende Termine teilen sich die Breite der Spalte.
                           style={{
@@ -438,9 +466,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                           <OrtAngabe
                             ort={t.ort}
                             orte={orte}
-                            text={
-                              ansicht === "tag" ? (t.spalten === 1 ? "lang" : "kurz") : "keiner"
-                            }
+                            nurSymbol={ansicht !== "tag" || t.spalten > 1}
                             className="min-w-0 grow basis-0 justify-end"
                           />
                         </Link>
@@ -468,7 +494,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                     {formatDatum(datumIso(gewaehlt.beginn))}, {uhrzeit(gewaehlt.beginn)}–
                     {uhrzeit(gewaehlt.ende)} · {gewaehlt.sitzungsart} · {euro(gewaehlt.honorarCent)}
                   </p>
-                  <OrtAngabe ort={gewaehlt.ort} orte={orte} text="lang" className="text-sm" />
+                  <OrtAngabe ort={gewaehlt.ort} orte={orte} className="text-sm" />
                 </div>
                 <Link
                   href={link(am, patientParam)}
@@ -649,16 +675,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                     step={300}
                   />
                 </div>
-                {orte.length > 0 && (
-                  <Auswahl
-                    name="ort"
-                    label="Ort"
-                    optionen={[
-                      { wert: "", text: "Ohne Ort" },
-                      ...orte.map((o) => ({ wert: o, text: o })),
-                    ]}
-                  />
-                )}
+                {orte.length > 0 && <Auswahl name="ort" label="Ort" optionen={ortOptionen(orte)} />}
                 <Auswahl
                   name="anzahl"
                   label="Wiederholen"
@@ -675,29 +692,60 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
             )}
           </section>
 
-          <AbwesenheitenKarte
-            kommende={kommende.abwesenheiten}
-            vorschlag={imZeitraum ? heute : von}
-          />
+          <AbwesenheitenKarte kommende={kommende.abwesenheiten} vorschlag={standardTag} />
         </aside>
       </div>
     </div>
   );
 }
 
-/** Auswahl des Orts; leer heißt „ohne Ort“. */
+/**
+ * Orte zur Auswahl; leer heißt „ohne Ort“. Ein inzwischen entfernter Ort bleibt wählbar,
+ * damit Speichern ihn nicht still löscht.
+ */
+function ortOptionen(orte: string[], aktuell?: string | null) {
+  const liste = aktuell && !orte.includes(aktuell) ? [...orte, aktuell] : orte;
+  return [{ wert: "", text: "Ohne Ort" }, ...liste.map((o) => ({ wert: o, text: o }))];
+}
+
 function OrtWahl({ orte, wert }: { orte: string[]; wert?: string | null }) {
   return (
     <select name="ort" defaultValue={wert ?? ""} aria-label="Ort" className="eingabe">
-      <option value="">Ohne Ort</option>
-      {orte.map((o) => (
-        <option key={o} value={o}>
-          {o}
+      {ortOptionen(orte, wert).map((o) => (
+        <option key={o.wert} value={o.wert}>
+          {o.text}
         </option>
       ))}
-      {/* Ein inzwischen entfernter Ort bleibt wählbar, damit Speichern ihn nicht still löscht. */}
-      {wert && !orte.includes(wert) && <option value={wert}>{wert}</option>}
     </select>
+  );
+}
+
+/** Tageszahl als Verweis auf die Tagesansicht; heute hervorgehoben. */
+function TagZahl({
+  tag,
+  heute,
+  href,
+  label,
+  className,
+  grund = "",
+}: {
+  tag: string;
+  heute: string;
+  href: string;
+  label: string;
+  className: string;
+  /** Hintergrund an anderen Tagen als heute. */
+  grund?: string;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-label={label}
+      aria-current={tag === heute ? "date" : undefined}
+      className={`flex shrink-0 items-center justify-center rounded-full font-semibold tabular-nums ${className} ${tag === heute ? "bg-akzent text-nacht ring-4 ring-akzent/20" : `${grund} hover:bg-akzent/15`}`}
+    >
+      {Number(tag.slice(8, 10))}
+    </Link>
   );
 }
 

@@ -48,16 +48,25 @@ function fehlertext(e: unknown): string | null {
   return null;
 }
 
-/** Führt eine Änderung aus und übersetzt erwartbare Fehler in eine Meldung fürs Formular. */
-async function ausfuehren(fn: () => Promise<unknown>): Promise<Ergebnis> {
+/**
+ * Führt eine Änderung aus und übersetzt erwartbare Fehler in eine Meldung fürs Formular.
+ * `warnung` prüft das Ergebnis: Liefert sie einen Text, wurde nichts geändert und das Formular warnt.
+ */
+async function ausfuehren<T>(
+  fn: () => Promise<T>,
+  warnung?: (ergebnis: T) => string | undefined,
+): Promise<Ergebnis> {
+  let ergebnis: T;
   try {
-    await fn();
+    ergebnis = await fn();
   } catch (e) {
     // Umleitungen von Next.js weiterreichen, alles andere als Meldung im Formular zeigen,
     // damit die Eingaben auch bei unerwarteten Fehlern erhalten bleiben.
     unstable_rethrow(e);
     return { fehler: fehlertext(e) ?? "Etwas ist schiefgelaufen. Bitte versuche es erneut." };
   }
+  const text = warnung?.(ergebnis);
+  if (text) return { warnung: text };
   revalidatePath("/", "layout");
   return { ok: true };
 }
@@ -193,16 +202,15 @@ function ueberschneidungsText(termine: Zeitraum[]): string {
  * Speichert mit Prüfung auf Überschneidungen. Gibt es welche, wird nichts gespeichert und das
  * Formular warnt; „Trotzdem …“ sendet trotz=ja und speichert ohne Prüfung.
  */
-async function mitUeberschneidungsPruefung(
+function mitUeberschneidungsPruefung(
   d: FormData,
   fn: (pruefen: boolean) => Promise<{ ueberschneidungen: Zeitraum[] }>,
 ): Promise<Ergebnis> {
-  let warnung: string | undefined;
-  const r = await ausfuehren(async () => {
-    const { ueberschneidungen } = await fn(s(d, "trotz") !== "ja");
-    if (ueberschneidungen.length > 0) warnung = ueberschneidungsText(ueberschneidungen);
-  });
-  return r?.ok && warnung ? { warnung } : r;
+  return ausfuehren(
+    () => fn(s(d, "trotz") !== "ja"),
+    ({ ueberschneidungen }) =>
+      ueberschneidungen.length > 0 ? ueberschneidungsText(ueberschneidungen) : undefined,
+  );
 }
 
 export async function terminAnlegen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
