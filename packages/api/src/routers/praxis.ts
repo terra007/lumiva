@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { angemeldet, inhaberIn, inPraxis, oeffentlich, router } from "../trpc";
+import { praxisOrte } from "../werkzeuge";
 
 const praxisDaten = z.object({
   name: z.string().trim().min(2).max(120),
@@ -97,6 +98,7 @@ export const praxisRouter = router({
       telefon: praxis.telefon ?? "",
       email: praxis.email ?? "",
       iban: praxis.iban ?? "",
+      terminOrte: praxis.terminOrte,
       berufsbezeichnung: mitglied?.berufsbezeichnung ?? "",
       rolle: ctx.praxis.rolle,
     };
@@ -125,6 +127,18 @@ export const praxisRouter = router({
         ),
       );
   }),
+
+  /** Orte, an denen die Praxis Termine hat, für die Auswahl beim Termin. */
+  orte: inPraxis.query(({ ctx }) => praxisOrte(ctx.db, ctx.praxis.id)),
+
+  orteSpeichern: inhaberIn
+    .input(z.object({ orte: z.array(z.string().trim().min(1).max(80)).max(10) }))
+    .mutation(async ({ ctx, input }) => {
+      await ctx.db
+        .update(schema.praxen)
+        .set({ terminOrte: [...new Set(input.orte)] })
+        .where(eq(schema.praxen.id, ctx.praxis.id));
+    }),
 
   sitzungsarten: inPraxis.query(({ ctx }) =>
     ctx.db

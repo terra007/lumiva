@@ -136,3 +136,48 @@ test("Klick ins Kalenderraster schlägt Tag und Uhrzeit für den neuen Termin vo
   await formular.getByRole("button", { name: "Termin anlegen" }).click();
   await expect(page.getByRole("link", { name: /14:30 Clara Moser/ })).toBeVisible();
 });
+
+test("Orte, Warnung vor Überschneidung und Tag- und Monatsansicht im Kalender", async ({
+  page,
+}) => {
+  await neuePraxis(page);
+  await page.goto("/einstellungen");
+  await page.getByLabel("Orte, einer pro Zeile").fill("Wien\nEggendorf im Thale");
+  const gespeichert = page.waitForResponse((r) => r.request().method() === "POST");
+  await page
+    .locator("section", { hasText: "Orte für Termine" })
+    .getByRole("button", { name: "Speichern" })
+    .click();
+  await gespeichert;
+
+  await patientAnlegen(page, "Clara", "Moser");
+  await page.goto("/kalender?am=2026-11-09&datum=2026-11-11&uhrzeit=10:00");
+  const formular = page.locator("#neuer-termin");
+  await formular.getByLabel("Ort").selectOption("Eggendorf im Thale");
+  await formular.getByRole("button", { name: "Termin anlegen" }).click();
+  await expect(page.getByRole("link", { name: /10:00 Clara Moser Ort: Eggendorf/ })).toBeVisible();
+
+  // Eine halbe Stunde später überschneidet sich: erst Warnung, dann „Trotzdem anlegen“.
+  await formular.getByLabel("Uhrzeit").fill("10:30");
+  await formular.getByRole("button", { name: "Termin anlegen" }).click();
+  await expect(formular.getByRole("alert")).toContainText(
+    "Überschneidet sich mit einem Termin am 11.11.2026, 10:00–10:50.",
+  );
+  await expect(page.getByRole("link", { name: /10:30 Clara Moser/ })).toHaveCount(0);
+  await formular.getByRole("button", { name: "Trotzdem anlegen" }).click();
+  await expect(page.getByRole("link", { name: /10:30 Clara Moser/ })).toBeVisible();
+
+  await page.getByRole("link", { name: "Tag", exact: true }).click();
+  await expect(page).toHaveURL(/ansicht=tag&am=2026-11-09/);
+  await page.goto("/kalender?ansicht=tag&am=2026-11-11");
+  await expect(page.getByText("Mittwoch, 11. November 2026")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /10:00–10:50 Clara Moser .*Ort: Eggendorf im Thale/ }),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Monat", exact: true }).click();
+  await expect(page.getByText("November 2026", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: /10:00 Clara Moser/ })).toBeVisible();
+  await page.getByRole("link", { name: "Nächster Monat" }).click();
+  await expect(page.getByText("Dezember 2026", { exact: true })).toBeVisible();
+});

@@ -3,6 +3,7 @@ import { Seitenkopf } from "@/components/seitenkopf";
 import {
   kasseSpeichern,
   kasseTrennen,
+  orteSpeichern,
   praxisSpeichern,
   sitzungsartSpeichern,
 } from "@/server/aktionen";
@@ -42,6 +43,27 @@ export default async function Einstellungen() {
               <Feld name="email" label="E-Mail" typ="email" wert={e.email} />
             </div>
             <Feld name="iban" label="IBAN" wert={e.iban} />
+          </fieldset>
+        </Formular>
+      </section>
+      <section className="karte flex flex-col gap-4">
+        <h2 className="karten-titel">Orte für Termine</h2>
+        <p className="text-muted text-sm">
+          Wenn du an mehreren Orten arbeitest: Beim Termin wählst du dann den Ort, im Kalender zeigt
+          ihn ein kleines Symbol.
+        </p>
+        <Formular aktion={orteSpeichern} knopf="Speichern">
+          <fieldset disabled={!inhaber}>
+            <label className="etikett">
+              Orte, einer pro Zeile
+              <textarea
+                name="orte"
+                rows={3}
+                defaultValue={e.terminOrte.join("\n")}
+                placeholder={"Wien\nEggendorf im Thale"}
+                className="eingabe"
+              />
+            </label>
           </fieldset>
         </Formular>
       </section>

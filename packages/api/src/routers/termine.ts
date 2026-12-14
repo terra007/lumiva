@@ -1,11 +1,19 @@
 import { schema } from "@lumiva/db";
-import { kassierbar, tageAddieren, wienDatum, wienZeit, wienZuDate } from "@lumiva/domain";
+import {
+  kassierbar,
+  tageAddieren,
+  ueberschneidungen,
+  wienDatum,
+  wienZeit,
+  wienZuDate,
+  type Zeitraum,
+} from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, gte, lt, notExists } from "drizzle-orm";
+import { and, asc, eq, gt, gte, lt, ne, notExists } from "drizzle-orm";
 import { z } from "zod";
 import { patientenFilter, patientLaden } from "../sichtbarkeit";
 import { inPraxis, router } from "../trpc";
-import { patientName, protokollieren } from "../werkzeuge";
+import { patientName, praxisOrte, protokollieren } from "../werkzeuge";
 import { bezahlteSitzungen, termineAufNote } from "../zahlungen";
 
 const MINUTE = 60_000;
@@ -69,6 +77,48 @@ async function terminLaden(ctx: Parameters<typeof patientLaden>[0], id: string) 
   return t.termin;
 }
 
+/**
+ * Termine desselben Therapeuten, die sich mit den geplanten Zeiten überschneiden. Abgesagte zählen
+ * nicht. Liefert nur Zeiten, keine Namen: Die Warnung darf nichts über andere Patienten verraten.
+ */
+async function ueberschneidendeTermine(
+  ctx: Parameters<typeof patientLaden>[0],
+  therapeutId: string,
+  geplant: Zeitraum[],
+  ohneTerminId?: string,
+) {
+  const von = new Date(Math.min(...geplant.map((g) => g.beginn.getTime())));
+  const bis = new Date(Math.max(...geplant.map((g) => g.ende.getTime())));
+  const bestehend = await ctx.db
+    .select({ beginn: schema.termine.beginn, ende: schema.termine.ende })
+    .from(schema.termine)
+    .where(
+      and(
+        eq(schema.termine.praxisId, ctx.praxis.id),
+        eq(schema.termine.therapeutId, therapeutId),
+        ne(schema.termine.status, "abgesagt"),
+        lt(schema.termine.beginn, bis),
+        gt(schema.termine.ende, von),
+        ohneTerminId ? ne(schema.termine.id, ohneTerminId) : undefined,
+      ),
+    );
+  return ueberschneidungen(geplant, bestehend);
+}
+
+/** Ort eines Termins: einer der Orte der Praxis oder keiner. */
+async function ortPruefen(ctx: Parameters<typeof patientLaden>[0], ort: string | null | undefined) {
+  if (!ort) return null;
+  if (!(await praxisOrte(ctx.db, ctx.praxis.id)).includes(ort)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Diesen Ort gibt es in der Praxis nicht.",
+    });
+  }
+  return ort;
+}
+
+const ortEingabe = z.string().trim().max(80).nullish();
+
 async function istAbgerechnet(ctx: Parameters<typeof patientLaden>[0], terminId: string) {
   return (await termineAufNote(ctx.db, ctx.praxis.id, [terminId])).size > 0;
 }
@@ -101,19 +151,25 @@ export const termineRouter = router({
         beginn: z.date(),
         /** 1 = Einzeltermin, sonst wöchentliche Serie mit so vielen Terminen. */
         anzahl: z.number().int().min(1).max(52).default(1),
+        ort: ortEingabe,
+        /** Vorher auf Überschneidungen prüfen und dann nichts anlegen, sondern sie melden. */
+        pruefen: z.boolean().default(false),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       const patient = await patientLaden(ctx, input.patientId);
-      const [art] = await ctx.db
-        .select()
-        .from(schema.sitzungsarten)
-        .where(
-          and(
-            eq(schema.sitzungsarten.id, input.sitzungsartId),
-            eq(schema.sitzungsarten.praxisId, ctx.praxis.id),
+      const [[art], ort] = await Promise.all([
+        ctx.db
+          .select()
+          .from(schema.sitzungsarten)
+          .where(
+            and(
+              eq(schema.sitzungsarten.id, input.sitzungsartId),
+              eq(schema.sitzungsarten.praxisId, ctx.praxis.id),
+            ),
           ),
-        );
+        ortPruefen(ctx, input.ort),
+      ]);
       if (!art) throw new TRPCError({ code: "NOT_FOUND", message: "Sitzungsart nicht gefunden." });
       const serieId = input.anzahl > 1 ? crypto.randomUUID() : null;
       // Wöchentlich nach Wiener Kalender, damit die Uhrzeit über die Zeitumstellung gleich bleibt.
@@ -130,8 +186,13 @@ export const termineRouter = router({
           ende: new Date(beginn.getTime() + art.dauerMinuten * MINUTE),
           honorarCent: art.honorarCent,
           serieId,
+          ort,
         };
       });
+      if (input.pruefen) {
+        const ueberschneidungen = await ueberschneidendeTermine(ctx, patient.therapeutId, werte);
+        if (ueberschneidungen.length > 0) return { anzahl: 0, ueberschneidungen };
+      }
       const angelegt = await ctx.db
         .insert(schema.termine)
         .values(werte)
@@ -139,7 +200,7 @@ export const termineRouter = router({
       await protokollieren(ctx, "angelegt", "termin", angelegt[0]?.id ?? null, {
         anzahl: input.anzahl,
       });
-      return { anzahl: angelegt.length };
+      return { anzahl: angelegt.length, ueberschneidungen: [] };
     }),
 
   status: inPraxis
@@ -180,7 +241,7 @@ export const termineRouter = router({
     }),
 
   verschieben: inPraxis
-    .input(z.object({ id: z.uuid(), beginn: z.date() }))
+    .input(z.object({ id: z.uuid(), beginn: z.date(), pruefen: z.boolean().default(false) }))
     .mutation(async ({ ctx, input }) => {
       const termin = await terminLaden(ctx, input.id);
       if (termin.status !== "geplant") {
@@ -189,12 +250,33 @@ export const termineRouter = router({
           message: "Nur geplante Termine lassen sich verschieben.",
         });
       }
-      const dauer = termin.ende.getTime() - termin.beginn.getTime();
-      await ctx.db
-        .update(schema.termine)
-        .set({ beginn: input.beginn, ende: new Date(input.beginn.getTime() + dauer) })
-        .where(eq(schema.termine.id, termin.id));
+      const neu = {
+        beginn: input.beginn,
+        ende: new Date(input.beginn.getTime() + termin.ende.getTime() - termin.beginn.getTime()),
+      };
+      if (input.pruefen) {
+        const ueberschneidungen = await ueberschneidendeTermine(
+          ctx,
+          termin.therapeutId,
+          [neu],
+          termin.id,
+        );
+        if (ueberschneidungen.length > 0) return { verschoben: false, ueberschneidungen };
+      }
+      await ctx.db.update(schema.termine).set(neu).where(eq(schema.termine.id, termin.id));
       await protokollieren(ctx, "verschoben", "termin", termin.id);
+      return { verschoben: true, ueberschneidungen: [] };
+    }),
+
+  ort: inPraxis
+    .input(z.object({ id: z.uuid(), ort: ortEingabe }))
+    .mutation(async ({ ctx, input }) => {
+      const termin = await terminLaden(ctx, input.id);
+      // Den bisherigen Ort behalten geht auch, wenn die Praxis ihn inzwischen entfernt hat.
+      const ort =
+        input.ort && input.ort === termin.ort ? termin.ort : await ortPruefen(ctx, input.ort);
+      await ctx.db.update(schema.termine).set({ ort }).where(eq(schema.termine.id, termin.id));
+      await protokollieren(ctx, "ort", "termin", termin.id);
     }),
 
   loeschen: inPraxis

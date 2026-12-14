@@ -48,10 +48,21 @@ export function tageAddieren(datum: string, tage: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Wochentag eines Datums, 0 = Montag bis 6 = Sonntag. */
+export function wochentag(datum: string): number {
+  return (new Date(`${datum}T12:00:00Z`).getUTCDay() + 6) % 7;
+}
+
 /** Montag der Woche, in der das Datum liegt. */
 export function wochenBeginn(datum: string): string {
-  const wochentag = new Date(`${datum}T12:00:00Z`).getUTCDay() || 7;
-  return tageAddieren(datum, 1 - wochentag);
+  return tageAddieren(datum, -wochentag(datum));
+}
+
+/** Erster Tag des Monats, um so viele Monate verschoben: ("2026-12-14", 1) → "2027-01-01". */
+export function monatsBeginn(datum: string, monate = 0): string {
+  const d = new Date(`${datum.slice(0, 7)}-01T12:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + monate);
+  return d.toISOString().slice(0, 10);
 }
 
 const datumLang = new Intl.DateTimeFormat("de-AT", {

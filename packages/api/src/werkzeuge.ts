@@ -1,7 +1,17 @@
 import { schema } from "@lumiva/db";
 import { entschluesseln, verschluesseln } from "@lumiva/db/crypto";
 import { type Anschrift, anschriftZerlegen, LEERE_ANSCHRIFT } from "@lumiva/domain";
+import { eq } from "drizzle-orm";
 import type { Kontext, PraxisZugang } from "./trpc";
+
+/** Orte, an denen die Praxis Termine hat (Einstellungen). */
+export async function praxisOrte(db: Kontext["db"], praxisId: string): Promise<string[]> {
+  const [praxis] = await db
+    .select({ terminOrte: schema.praxen.terminOrte })
+    .from(schema.praxen)
+    .where(eq(schema.praxen.id, praxisId));
+  return praxis?.terminOrte ?? [];
+}
 
 /** Verschlüsselt einen Wert für genau diese Zeile und Spalte. */
 export function enc(p: PraxisZugang, feld: string, id: string, wert: string): string {
