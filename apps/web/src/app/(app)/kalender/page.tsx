@@ -128,7 +128,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
               <li key={tag} className={`karte flex flex-col gap-2 p-4 ${tagKlasse(tag)}`}>
                 <div className="flex items-center gap-3">
                   <span
-                    className={`flex size-9 shrink-0 items-center justify-center rounded-full font-semibold tabular-nums ${tag === heute ? "bg-foreground text-background" : "bg-leiste"}`}
+                    className={`flex size-9 shrink-0 items-center justify-center rounded-full font-semibold tabular-nums ${tag === heute ? "bg-akzent text-nacht ring-4 ring-akzent/20" : "bg-leiste"}`}
                   >
                     {Number(tag.slice(8, 10))}
                   </span>
@@ -192,7 +192,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
               >
                 <span className="text-muted text-xs uppercase tracking-wide">{TAGE[i]}</span>
                 <span
-                  className={`flex size-8 items-center justify-center rounded-full font-semibold tabular-nums ${t === heute ? "bg-foreground text-background" : ""}`}
+                  className={`flex size-8 items-center justify-center rounded-full font-semibold tabular-nums ${t === heute ? "bg-akzent text-nacht ring-4 ring-akzent/20" : ""}`}
                   aria-current={t === heute ? "date" : undefined}
                 >
                   {Number(t.slice(8, 10))}

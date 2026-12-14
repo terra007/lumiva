@@ -27,7 +27,7 @@ export function Seitenkopf({
             {zurueck.text}
           </Link>
         )}
-        <h1 className="font-semibold text-2xl tracking-tight md:text-3xl">{titel}</h1>
+        <h1 className="seiten-titel">{titel}</h1>
         {untertitel && <p className="text-muted text-sm">{untertitel}</p>}
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}

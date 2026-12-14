@@ -61,11 +61,12 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
       />
 
       <section className="flex flex-col gap-3">
-        <h2 className="font-semibold text-xl">Noch abzurechnen</h2>
+        <h2 className="abschnitt-titel">Noch abzurechnen</h2>
         {abrechenbar.length === 0 ? (
-          <p className="karte text-muted text-sm">
+          <div className="leer">
+            <Zeichen name="haken" className="size-6" />
             Alle erledigten Sitzungen stehen schon auf einer Honorarnote.
-          </p>
+          </div>
         ) : (
           <>
             {/* Ab der 11. Sitzung verlangt die ÖGK eine Bewilligung (https://oegk.at/psyche). */}
@@ -140,7 +141,7 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
 
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-semibold text-xl">Ausgestellt</h2>
+          <h2 className="abschnitt-titel">Ausgestellt</h2>
           {noten.length > 0 && (
             <nav className="reiter" aria-label="Status">
               {(Object.keys(FILTER) as Filter[]).map((f) => (
@@ -169,7 +170,7 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
           <div className="karte overflow-x-auto p-0">
             {/* Am Handy wird jede Zeile zu einer kleinen Karte; die Tabelle bleibt dieselbe. */}
             <table className="w-full text-sm max-md:block">
-              <thead className="border-line border-b text-left text-muted text-xs uppercase tracking-wide max-md:hidden">
+              <thead className="tabelle-kopf max-md:hidden">
                 <tr>
                   <th className="px-5 py-3 font-medium">Nummer</th>
                   <th className="px-5 py-3 font-medium">Patient</th>
@@ -183,7 +184,7 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
                 {sichtbar.map((n) => (
                   <tr
                     key={n.id}
-                    className="transition hover:bg-line/30 max-md:grid max-md:grid-cols-[1fr_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:px-4 max-md:py-3 max-md:[&>td]:p-0"
+                    className="transition hover:bg-leiste/70 max-md:grid max-md:grid-cols-[1fr_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:px-4 max-md:py-3 max-md:[&>td]:p-0"
                   >
                     <td className="px-5 py-3 tabular-nums max-md:col-start-1 max-md:row-start-1 max-md:font-medium">
                       {therapeutisch ? (

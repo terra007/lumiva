@@ -1,22 +1,27 @@
 import { redirect } from "next/navigation";
+import { AuthBuehne } from "@/components/auth-rahmen";
+import { Marke } from "@/components/marke";
 import { api, passwortPerMail, registrierungAngeboten } from "@/server/lumiva";
 import { AnmeldeFormular } from "./formular";
 
 export default async function Anmelden() {
   const { benutzer } = await (await api()).praxis.ich();
   if (benutzer) redirect("/");
+  const [passwortVergessen, registrierung] = await Promise.all([
+    passwortPerMail(),
+    registrierungAngeboten(),
+  ]);
   return (
-    <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-8 px-6 py-16">
-      <header className="flex flex-col gap-2">
-        <h1 className="font-semibold text-4xl tracking-tight">
-          LUMIVA<span className="text-akzent">.</span>
+    <AuthBuehne>
+      <header className="seite-ein flex flex-col gap-3">
+        <h1>
+          <Marke gross />
         </h1>
-        <p className="text-muted">Klarheit für deine Praxis.</p>
+        <p className="font-titel text-muted text-xl">Klarheit für deine Praxis.</p>
       </header>
-      <AnmeldeFormular
-        passwortVergessen={await passwortPerMail()}
-        registrierung={await registrierungAngeboten()}
-      />
-    </main>
+      <div className="seite-ein [animation-delay:60ms]">
+        <AnmeldeFormular passwortVergessen={passwortVergessen} registrierung={registrierung} />
+      </div>
+    </AuthBuehne>
   );
 }

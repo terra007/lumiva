@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Seitenkopf } from "@/components/seitenkopf";
 import { Zeichen } from "@/components/zeichen";
 import { formatDatum, hinweisText, TRAEGER } from "@/lib/format";
+import { initialen } from "@/lib/initialen";
 import { praxisApi } from "@/server/lumiva";
 
 const STATUS = {
@@ -82,8 +83,9 @@ export default async function Patienten({ searchParams }: PageProps<"/patienten"
               <li key={p.id}>
                 <Link
                   href={`/patienten/${p.id}`}
-                  className="flex items-center gap-3 px-4 py-3 transition hover:bg-line/30"
+                  className="flex items-center gap-3 px-4 py-3 transition hover:bg-leiste/70"
                 >
+                  <Initialen vorname={p.vorname} nachname={p.nachname} />
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
                     <span className="font-medium">
                       {p.nachname}, {p.vorname}
@@ -113,7 +115,7 @@ export default async function Patienten({ searchParams }: PageProps<"/patienten"
 
           <div className="karte hidden overflow-x-auto p-0 md:block">
             <table className="w-full text-sm">
-              <thead className="border-line border-b text-left text-muted text-xs uppercase tracking-wide">
+              <thead className="tabelle-kopf">
                 <tr>
                   <th className="px-5 py-3 font-medium">Name</th>
                   <th className="px-5 py-3 font-medium">Geburtsdatum</th>
@@ -124,11 +126,14 @@ export default async function Patienten({ searchParams }: PageProps<"/patienten"
               </thead>
               <tbody className="divide-y divide-line">
                 {patienten.map((p) => (
-                  <tr key={p.id} className="transition hover:bg-line/30">
+                  <tr key={p.id} className="transition hover:bg-leiste/70">
                     <td className="px-5 py-3">
-                      <Link href={`/patienten/${p.id}`} className="verweis font-medium">
-                        {p.nachname}, {p.vorname}
-                      </Link>
+                      <span className="flex items-center gap-3">
+                        <Initialen vorname={p.vorname} nachname={p.nachname} />
+                        <Link href={`/patienten/${p.id}`} className="verweis font-medium">
+                          {p.nachname}, {p.vorname}
+                        </Link>
+                      </span>
                     </td>
                     <td className="px-5 py-3 tabular-nums">{formatDatum(p.geburtsdatum)}</td>
                     <td className="px-5 py-3">{TRAEGER[p.versicherungstraeger]}</td>
@@ -153,5 +158,14 @@ export default async function Patienten({ searchParams }: PageProps<"/patienten"
         </>
       )}
     </div>
+  );
+}
+
+/** Runder Kreis mit den Anfangsbuchstaben, damit die Liste leichter zu überfliegen ist. */
+function Initialen({ vorname, nachname }: { vorname: string; nachname: string }) {
+  return (
+    <span aria-hidden="true" className="lichtkreis size-9 font-semibold text-xs">
+      {initialen(`${vorname} ${nachname}`)}
+    </span>
   );
 }

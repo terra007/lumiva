@@ -104,7 +104,7 @@ export function AnmeldeFormular({
           </p>
         </div>
       ) : registrierung ? (
-        <div className="flex gap-1 rounded-lg bg-line/40 p-1 text-sm">
+        <div className="reiter flex">
           {(["anmelden", "registrieren"] as const).map((m) => (
             <button
               key={m}
@@ -113,7 +113,8 @@ export function AnmeldeFormular({
                 setModus(m);
                 setFehler(null);
               }}
-              className={`flex-1 rounded-md px-3 py-1.5 font-medium ${modus === m ? "bg-background shadow-sm" : "text-muted"}`}
+              aria-pressed={modus === m}
+              className="flex-1 font-medium"
             >
               {m === "anmelden" ? "Anmelden" : "Konto erstellen"}
             </button>
@@ -125,7 +126,9 @@ export function AnmeldeFormular({
           <button type="button" className="knopf" disabled={laeuft} onClick={mitPasskey}>
             Mit Face ID anmelden
           </button>
-          <p className="text-center text-muted text-xs">oder mit Passwort</p>
+          <p className="flex items-center gap-3 text-muted text-xs before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+            oder mit Passwort
+          </p>
         </>
       )}
       <form key={modus} onSubmit={absenden} className="flex flex-col gap-4">
@@ -177,7 +180,7 @@ export function AnmeldeFormular({
         <FehlerHinweis text={fehler} />
         <button
           type="submit"
-          className={modus === "anmelden" ? "knopf-zweit" : "knopf"}
+          className={modus === "anmelden" && faceId ? "knopf-zweit" : "knopf"}
           disabled={laeuft}
         >
           {laeuft
