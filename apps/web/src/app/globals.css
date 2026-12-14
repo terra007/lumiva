@@ -1,31 +1,77 @@
 @import "tailwindcss";
 
-/* LUMIVA-Farben: warmes Licht auf ruhigem Grund */
+/*
+ * LUMIVA-Farben: warmes Licht auf ruhigem Grund, wie im App-Symbol (icon/lumiva.svg):
+ * tiefes Nachtblau und ein goldener, leuchtender Punkt.
+ */
 :root {
   color-scheme: light;
-  --background: #fbfaf7;
-  --foreground: #1d2330;
+  --background: #f8f6f1;
+  --foreground: #1b2130;
   --muted: #5b6474;
-  --line: #e4e1d8;
+  --line: #e6e1d5;
   --akzent: #d9a441;
   /* Akzent als Schrift: dunkler, damit er auf hellem Grund lesbar bleibt (WCAG AA). */
   --akzent-text: #8a5a00;
   --flaeche: #ffffff;
-  --leiste: #f4f2ec;
+  --leiste: #f2efe7;
+  /* Nachtblau aus dem App-Symbol. */
+  --nacht: #232a3b;
+  /* Hauptknopf: hell nachtblau, dunkel golden. */
+  --knopf-grund: linear-gradient(180deg, #2f3850 0%, #1b2130 100%);
+  --knopf-text: #ffffff;
+  --knopf-rand: rgb(27 33 48 / 0.9);
+  /* Weiche, mehrlagige Schatten statt einer harten Kante. */
+  --schatten-karte:
+    0 1px 2px rgb(27 33 48 / 0.04), 0 2px 6px -1px rgb(27 33 48 / 0.04),
+    0 12px 28px -14px rgb(27 33 48 / 0.12);
+  --schatten-hoch:
+    0 1px 2px rgb(27 33 48 / 0.05), 0 8px 18px -6px rgb(27 33 48 / 0.1),
+    0 24px 48px -18px rgb(27 33 48 / 0.18);
+  /* Kleine Schatten: Knöpfe, Felder (nach innen) und der gewählte Reiter. */
+  --schatten-fein: 0 1px 2px rgb(27 33 48 / 0.05);
+  --schatten-innen: inset 0 1px 2px rgb(27 33 48 / 0.04);
+  --schatten-aktiv: 0 1px 2px rgb(27 33 48 / 0.08), 0 2px 8px -2px rgb(27 33 48 / 0.08);
+  --schatten-knopf:
+    inset 0 1px 0 rgb(255 255 255 / 0.18), 0 1px 2px rgb(27 33 48 / 0.15),
+    0 4px 12px -4px rgb(27 33 48 / 0.25);
+  --glanz-karte: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0));
+  /* Warmes Licht oben rechts, kühler Schatten unten links. */
+  --schein-oben: rgb(217 164 65 / 0.13);
+  --schein-unten: rgb(43 51 71 / 0.06);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     /* Datumsfelder, Auswahllisten und Bildlaufleisten im dunklen Stil des Browsers. */
     color-scheme: dark;
-    --background: #12151c;
-    --foreground: #eceae4;
-    --muted: #a3aab6;
-    --line: #2a2f3a;
+    --background: #0f121a;
+    --foreground: #ece8df;
+    --muted: #a0a8b7;
+    --line: #262c3a;
     --akzent: #e8b95c;
     --akzent-text: #f0c978;
-    --flaeche: #181c24;
-    --leiste: #0e1116;
+    --flaeche: #171b26;
+    --leiste: #0b0e14;
+    --nacht: #2b3347;
+    --knopf-grund: linear-gradient(180deg, #f3cf86 0%, #dca94a 100%);
+    --knopf-text: #1b1608;
+    --knopf-rand: rgb(160 112 30 / 0.7);
+    --schatten-karte:
+      0 1px 0 rgb(255 255 255 / 0.035) inset, 0 1px 2px rgb(0 0 0 / 0.3),
+      0 12px 28px -14px rgb(0 0 0 / 0.55);
+    --schatten-hoch:
+      0 1px 0 rgb(255 255 255 / 0.05) inset, 0 8px 18px -6px rgb(0 0 0 / 0.45),
+      0 24px 48px -18px rgb(0 0 0 / 0.6);
+    --schatten-fein: 0 1px 2px rgb(0 0 0 / 0.3);
+    --schatten-innen: inset 0 1px 2px rgb(0 0 0 / 0.25);
+    --schatten-aktiv: 0 1px 2px rgb(0 0 0 / 0.35), 0 2px 8px -2px rgb(0 0 0 / 0.35);
+    --schatten-knopf:
+      inset 0 1px 0 rgb(255 255 255 / 0.35), 0 1px 2px rgb(0 0 0 / 0.4),
+      0 4px 12px -4px rgb(0 0 0 / 0.5);
+    --glanz-karte: linear-gradient(180deg, rgb(255 255 255 / 0.025), rgb(255 255 255 / 0));
+    --schein-oben: rgb(232 185 92 / 0.12);
+    --schein-unten: rgb(70 86 130 / 0.14);
   }
 }
 
@@ -38,16 +84,56 @@
   --color-akzent-text: var(--akzent-text);
   --color-flaeche: var(--flaeche);
   --color-leiste: var(--leiste);
+  --color-nacht: var(--nacht);
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* Überschriften: ruhige Serifenschrift des Systems (am iPhone „New York“). */
+  --font-titel:
+    ui-serif, "New York", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --shadow-karte: var(--schatten-karte);
+  --shadow-hoch: var(--schatten-hoch);
+  --shadow-fein: var(--schatten-fein);
+  --shadow-innen: var(--schatten-innen);
+  --shadow-aktiv: var(--schatten-aktiv);
+  /* Goldener Schein in der Akzentfarbe des jeweiligen Modus. */
+  --shadow-punkt: 0 0 8px 2px color-mix(in oklab, var(--akzent) 55%, transparent);
+  --shadow-schein: 0 0 16px -2px color-mix(in oklab, var(--akzent) 55%, transparent);
+  --shadow-leuchten: 0 12px 36px -8px color-mix(in oklab, var(--akzent) 50%, transparent);
 }
 
+/* Sanftes Einblenden beim Seitenwechsel und das Hochfahren des Menüs „Mehr“. */
+@theme {
+  --animate-einblenden: einblenden 0.3s ease-out backwards;
+  --animate-hochfahren: hochfahren 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Nur die Deckkraft, kein transform: Sonst richten sich Dialoge mit position: fixed
+     (z. B. Kassieren) während der Animation an der Seite statt am Bildschirm aus. */
+  @keyframes einblenden {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes hochfahren {
+    from {
+      transform: translateY(100%);
+    }
+  }
+}
+
+/* Warmes Licht oben rechts, wie der Schein um den Punkt im App-Symbol. Direkt als Hintergrund,
+   ohne eigene Ebene, damit das Blättern am iPhone nichts zusätzlich kostet. */
 body {
-  background: var(--background);
+  background:
+    radial-gradient(48rem 32rem at 100% -8%, var(--schein-oben), transparent 70%),
+    radial-gradient(40rem 32rem at -12% 108%, var(--schein-unten), transparent 70%),
+    var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
   /* Nichts darf die Seite am Handy seitlich verschiebbar machen. */
   overflow-x: clip;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--akzent) 30%, transparent);
 }
 
 /* Sichtbarer Fokus für die Bedienung mit der Tastatur, überall gleich. */
@@ -73,52 +159,100 @@ body {
 
 @layer components {
   .karte {
-    @apply rounded-2xl border border-line bg-flaeche p-5 shadow-[0_1px_2px_rgb(29_35_48/0.04)];
+    @apply rounded-2xl border border-line bg-flaeche p-5 shadow-karte;
+    background-image: var(--glanz-karte);
+  }
+  /* Karte, die als Verweis dient: hebt sich beim Darüberfahren leicht an. */
+  .karte-verweis {
+    @apply transition duration-200 hover:border-akzent/50 hover:shadow-hoch motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0;
   }
   .knopf {
-    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-lg bg-foreground px-4 py-2 font-medium text-background text-sm shadow-sm transition hover:opacity-90 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border px-4 py-2 font-medium text-sm transition hover:brightness-110 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
+    border-color: var(--knopf-rand);
+    background-image: var(--knopf-grund);
+    color: var(--knopf-text);
+    box-shadow: var(--schatten-knopf);
   }
   .knopf-zweit {
-    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-line bg-flaeche px-3 py-1.5 font-medium text-sm transition hover:border-muted/40 hover:bg-line/40 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-line bg-flaeche px-3 py-1.5 font-medium text-sm shadow-fein transition hover:border-akzent/50 hover:bg-akzent/5 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
   }
   .knopf-gefahr {
     @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-red-200 bg-flaeche px-3 py-1.5 font-medium text-red-700 text-sm transition hover:bg-red-50 active:scale-[0.98] dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950;
   }
   /* Knopf nur mit Symbol, z. B. Woche vor und zurück. */
   .knopf-symbol {
-    @apply inline-flex size-9 items-center justify-center rounded-lg border border-line bg-flaeche text-muted transition hover:bg-line/40 hover:text-foreground;
+    @apply inline-flex size-9 items-center justify-center rounded-lg border border-line bg-flaeche text-muted shadow-fein transition hover:border-akzent/50 hover:text-foreground;
   }
   .eingabe {
     /* Am Handy 16px: Bei kleinerer Schrift zoomt Safari beim Antippen hinein und die Seite springt. */
-    @apply min-h-9 w-full min-w-0 rounded-lg border border-line bg-flaeche px-3 py-2 text-base outline-none md:text-sm transition placeholder:text-muted/70 focus:border-akzent focus:ring-3 focus:ring-akzent/25 disabled:bg-line/30 disabled:text-muted;
+    @apply min-h-9 w-full min-w-0 rounded-lg border border-line bg-flaeche px-3 py-2 text-base shadow-innen outline-none md:text-sm transition placeholder:text-muted/70 hover:border-muted/40 focus:border-akzent focus:ring-3 focus:ring-akzent/25 disabled:bg-line/30 disabled:text-muted;
   }
   .etikett {
     @apply flex min-w-0 flex-col gap-1.5 font-medium text-sm;
   }
   .abzeichen {
     @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 font-medium text-xs;
+    /* Feiner Rand in der Schriftfarbe, damit helle Abzeichen auf Weiß nicht verschwimmen. */
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 14%, transparent);
   }
   .verweis {
     @apply underline decoration-line underline-offset-4 transition hover:decoration-akzent;
+  }
+  /* Seitenüberschrift. */
+  .seiten-titel {
+    @apply font-medium font-titel text-[1.75rem] leading-tight tracking-tight md:text-[2.125rem];
   }
   /* Überschrift einer Karte: etwas kleiner als die Seitenüberschrift. */
   .karten-titel {
     @apply font-semibold text-base tracking-tight;
   }
-  /* Umschalter wie „Aktiv · Pausiert · Alle“ oder Zeiträume. */
+  /* Überschrift eines Abschnitts zwischen Karten. */
+  .abschnitt-titel {
+    @apply font-medium font-titel text-xl tracking-tight;
+  }
+  /* Kleine Überschrift über einer Zahl oder Liste. */
+  .oberzeile {
+    @apply font-medium text-muted text-xs uppercase tracking-[0.08em];
+  }
+  /* Umschalter wie „Aktiv · Pausiert · Alle“ oder Zeiträume; Verweise oder Knöpfe. */
   .reiter {
-    @apply inline-flex flex-wrap gap-1 rounded-xl border border-line bg-leiste p-1 text-sm;
+    @apply inline-flex flex-wrap gap-1 rounded-xl border border-line bg-leiste/80 p-1 text-sm shadow-innen;
   }
-  .reiter > a {
-    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-muted transition hover:text-foreground;
+  .reiter > :is(a, button) {
+    @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-muted transition hover:text-foreground;
   }
-  .reiter > a[aria-current="page"] {
-    @apply bg-flaeche font-medium text-foreground shadow-sm;
+  .reiter > :is(a[aria-current="page"], button[aria-pressed="true"]) {
+    @apply bg-flaeche font-medium text-foreground shadow-aktiv ring-1 ring-line;
+  }
+  /* Kopfzeile einer Tabelle. */
+  .tabelle-kopf {
+    @apply border-line border-b bg-leiste/60 text-left text-muted text-xs uppercase tracking-wide;
+  }
+  /* Runder, goldener Kreis für ein Symbol oder Anfangsbuchstaben. */
+  .lichtkreis {
+    @apply flex shrink-0 items-center justify-center rounded-full bg-akzent/12 text-akzent-text ring-1 ring-akzent/20;
   }
   .hinweis-box {
     @apply flex gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900 text-sm dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200;
   }
+  /* Leerer Zustand: Symbol in einem warmen Lichtkreis, darunter ein kurzer Satz. */
   .leer {
-    @apply flex flex-col items-center gap-2 rounded-2xl border border-line border-dashed px-6 py-10 text-center text-muted text-sm;
+    @apply flex flex-col items-center gap-3 rounded-2xl border border-line/80 px-6 py-10 text-center text-muted text-sm;
+    background: radial-gradient(
+      ellipse 70% 90% at 50% 0%,
+      color-mix(in oklab, var(--akzent) 8%, transparent),
+      transparent 70%
+    );
+  }
+  .leer > svg:first-child {
+    @apply box-content rounded-full bg-flaeche p-3 text-akzent-text;
+    box-shadow:
+      0 0 0 1px color-mix(in oklab, var(--akzent) 25%, transparent),
+      0 0 0 6px color-mix(in oklab, var(--akzent) 7%, transparent),
+      0 6px 24px -4px color-mix(in oklab, var(--akzent) 35%, transparent);
+  }
+  /* Inhalt einer Seite blendet beim Wechsel sanft ein, außer bei „Bewegung reduzieren“. */
+  .seite-ein {
+    @apply motion-safe:animate-einblenden;
   }
 }

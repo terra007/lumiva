@@ -35,15 +35,15 @@ export default async function Uebersicht() {
 
   return (
     <div className="flex flex-col gap-8">
-      <header className="flex flex-col gap-1">
-        <p className="text-muted text-sm">{formatDatumLang(jetzt)}</p>
-        <h1 className="font-semibold text-2xl tracking-tight md:text-3xl">
+      <header className="flex flex-col gap-2">
+        <p className="oberzeile">{formatDatumLang(jetzt)}</p>
+        <h1 className="seiten-titel">
           {gruss(jetzt)}, {ich.benutzer?.name}
         </h1>
       </header>
 
       {leer && ich.praxis?.rolle !== "assistenz" && (
-        <section className="karte flex flex-col items-start gap-3 border-akzent/50 bg-akzent/5">
+        <section className="karte flex flex-col items-start gap-3 border-akzent/40 bg-[radial-gradient(ellipse_80%_120%_at_100%_0%,color-mix(in_oklab,var(--akzent)_16%,transparent),transparent_70%)]">
           <h2 className="karten-titel">Noch leer hier</h2>
           <p className="text-muted text-sm">
             Lege deinen ersten Patienten an. Termine, Dokumentation und Honorarnoten hängen an ihm.
@@ -63,6 +63,7 @@ export default async function Uebersicht() {
           wert={String(heute.termine.length)}
           unten={naechster ? `Nächster um ${uhrzeit(naechster.beginn)}` : undefined}
           href="/kalender"
+          zeichen="kalender"
         />
         <Kennzahl
           titel="Offene Honorarnoten"
@@ -73,8 +74,14 @@ export default async function Uebersicht() {
               : `${offeneNoten} ${offeneNoten === 1 ? "Note" : "Noten"} unbezahlt`
           }
           href="/honorarnoten"
+          zeichen="honorarnoten"
         />
-        <Kennzahl titel="Offene Aufgaben" wert={String(heute.offeneAufgaben)} href="/aufgaben" />
+        <Kennzahl
+          titel="Offene Aufgaben"
+          wert={String(heute.offeneAufgaben)}
+          href="/aufgaben"
+          zeichen="aufgaben"
+        />
       </section>
 
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
@@ -83,7 +90,7 @@ export default async function Uebersicht() {
             <h2 className="karten-titel">Heute</h2>
             <Link
               href="/kalender"
-              className="inline-flex items-center gap-1 text-muted text-sm hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded-lg text-muted text-sm transition hover:text-akzent-text"
             >
               Zum Kalender
               <Zeichen name="rechts" className="size-4" />
@@ -101,21 +108,21 @@ export default async function Uebersicht() {
                 return (
                   <li
                     key={t.id}
-                    className={`flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl px-2 py-3 ${laeuft ? "bg-akzent/10" : ""}`}
+                    className={`grid grid-cols-[5.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 rounded-xl px-2 py-3 transition sm:flex sm:flex-wrap sm:gap-x-4 ${laeuft ? "bg-akzent/10 ring-1 ring-akzent/30" : "hover:bg-leiste/70"}`}
                   >
-                    <span className="flex w-24 shrink-0 flex-col font-medium text-sm tabular-nums sm:w-28">
+                    <span className="flex shrink-0 flex-col font-medium text-sm tabular-nums sm:w-28">
                       <span className="whitespace-nowrap">
                         {uhrzeit(t.beginn)} – {uhrzeit(t.ende)}
                       </span>
                       {laeuft && <span className="text-akzent-text text-xs">läuft gerade</span>}
                     </span>
-                    <span className="flex min-w-36 flex-1 flex-col">
+                    <span className="flex min-w-0 flex-1 flex-col sm:min-w-36">
                       <Link href={`/patienten/${t.patientId}`} className="verweis truncate">
                         {t.patientName}
                       </Link>
                       <span className="truncate text-muted text-xs">{t.sitzungsart}</span>
                     </span>
-                    <span className="flex items-center gap-2">
+                    <span className="col-start-2 flex items-center gap-2">
                       <span className={`abzeichen ${TERMIN_STATUS[t.status]?.klasse}`}>
                         {TERMIN_STATUS[t.status]?.text}
                       </span>
@@ -137,8 +144,10 @@ export default async function Uebersicht() {
         <section className="karte flex flex-col gap-4">
           <h2 className="karten-titel">Kostenzuschuss im Blick</h2>
           {mitHinweis.length === 0 ? (
-            <p className="flex items-center gap-2 text-muted text-sm">
-              <Zeichen name="haken" className="size-4 text-emerald-600" />
+            <p className="flex items-center gap-3 text-muted text-sm">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                <Zeichen name="haken" className="size-4" />
+              </span>
               Alles in Ordnung. Keine fehlenden Bestätigungen.
             </p>
           ) : (
@@ -147,7 +156,7 @@ export default async function Uebersicht() {
                 <li key={p.id} className="flex gap-3">
                   <span
                     aria-hidden="true"
-                    className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-500"
+                    className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-500 shadow-[0_0_8px_1px_rgb(245_158_11/0.5)]"
                   />
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <Link href={`/patienten/${p.id}`} className="verweis self-start font-medium">
