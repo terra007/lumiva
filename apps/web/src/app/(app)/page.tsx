@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AktionsKnopf } from "@/components/formular";
 import { Kennzahl } from "@/components/kennzahl";
+import { OrtAngabe } from "@/components/ort-angabe";
 import { Zeichen } from "@/components/zeichen";
 import { euro, formatDatumLang, hinweisText, TERMIN_STATUS, uhrzeit } from "@/lib/format";
 import { terminStatus } from "@/server/aktionen";
@@ -22,10 +23,11 @@ function gruss(jetzt: Date): string {
 
 export default async function Uebersicht() {
   const lumiva = await praxisApi();
-  const [heute, patienten, ich] = await Promise.all([
+  const [heute, patienten, ich, orte] = await Promise.all([
     lumiva.uebersicht.heute(),
     lumiva.patienten.liste(),
     lumiva.praxis.ich(),
+    lumiva.praxis.orte(),
   ]);
   const jetzt = new Date();
   const mitHinweis = patienten.filter((p) => p.hinweise.length > 0);
@@ -120,7 +122,10 @@ export default async function Uebersicht() {
                       <Link href={`/patienten/${t.patientId}`} className="verweis truncate">
                         {t.patientName}
                       </Link>
-                      <span className="truncate text-muted text-xs">{t.sitzungsart}</span>
+                      <span className="flex min-w-0 items-center gap-2 text-muted text-xs">
+                        <span className="truncate">{t.sitzungsart}</span>
+                        <OrtAngabe ort={t.ort} orte={orte} />
+                      </span>
                     </span>
                     <span className="col-start-2 flex items-center gap-2">
                       <span className={`abzeichen ${TERMIN_STATUS[t.status]?.klasse}`}>

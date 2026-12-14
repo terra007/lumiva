@@ -126,6 +126,24 @@ export const praxisRouter = router({
       );
   }),
 
+  /** Orte, an denen die Praxis Termine hat, für die Auswahl beim Termin. */
+  orte: inPraxis.query(async ({ ctx }) => {
+    const [praxis] = await ctx.db
+      .select({ terminOrte: schema.praxen.terminOrte })
+      .from(schema.praxen)
+      .where(eq(schema.praxen.id, ctx.praxis.id));
+    return praxis?.terminOrte ?? [];
+  }),
+
+  orteSpeichern: inhaberIn
+    .input(z.object({ orte: z.array(z.string().trim().min(1).max(80)).max(10) }))
+    .mutation(async ({ ctx, input }) => {
+      await ctx.db
+        .update(schema.praxen)
+        .set({ terminOrte: [...new Set(input.orte)] })
+        .where(eq(schema.praxen.id, ctx.praxis.id));
+    }),
+
   sitzungsarten: inPraxis.query(({ ctx }) =>
     ctx.db
       .select()

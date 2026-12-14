@@ -1,13 +1,14 @@
 "use server";
 import { nutzerMeldung, type Zahlungsart } from "@lumiva/api";
-import { wienZuDate } from "@lumiva/domain";
+import { formatDatum, wienDatum, wienZeit, wienZuDate, type Zeitraum } from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
 import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { ZodError } from "zod";
 import { api } from "./lumiva";
 
-export type Ergebnis = { ok?: boolean; fehler?: string } | null;
+/** `warnung`: nichts gespeichert, das Formular bietet „Trotzdem …“ an (sendet trotz=ja). */
+export type Ergebnis = { ok?: boolean; fehler?: string; warnung?: string } | null;
 
 const FELDNAMEN: Record<string, string> = {
   vorname: "Vorname",
@@ -100,6 +101,18 @@ export async function praxisSpeichern(_: Ergebnis, d: FormData): Promise<Ergebni
   );
 }
 
+export async function orteSpeichern(_: Ergebnis, d: FormData): Promise<Ergebnis> {
+  return ausfuehren(async () =>
+    (await api()).praxis.orteSpeichern({
+      // Ein Ort pro Zeile; Beistriche dürfen im Namen vorkommen.
+      orte: s(d, "orte")
+        .split("\n")
+        .map((o) => o.trim())
+        .filter(Boolean),
+    }),
+  );
+}
+
 export async function sitzungsartSpeichern(_: Ergebnis, d: FormData): Promise<Ergebnis> {
   return ausfuehren(async () =>
     (await api()).praxis.sitzungsartSpeichern({
@@ -165,17 +178,45 @@ export async function patientStatus(_: Ergebnis, d: FormData): Promise<Ergebnis>
 
 // Termine
 
+/** „Überschneidet sich mit einem Termin am 14.12.2026, 09:00–09:50.“ Nur Zeiten, keine Namen. */
+function ueberschneidungsText(termine: Zeitraum[]): string {
+  const zeit = (t: Zeitraum) =>
+    `${formatDatum(wienDatum(t.beginn))}, ${wienZeit(t.beginn)}–${wienZeit(t.ende)}`;
+  const gezeigt = termine.slice(0, 3).map(zeit).join("; ");
+  const rest = termine.length > 3 ? ` und ${termine.length - 3} weiteren` : "";
+  return termine.length === 1
+    ? `Überschneidet sich mit einem Termin am ${gezeigt}.`
+    : `Überschneidet sich mit ${termine.length} Terminen: ${gezeigt}${rest}.`;
+}
+
+/**
+ * Speichert mit Prüfung auf Überschneidungen. Gibt es welche, wird nichts gespeichert und das
+ * Formular warnt; „Trotzdem …“ sendet trotz=ja und speichert ohne Prüfung.
+ */
+async function mitUeberschneidungsPruefung(
+  d: FormData,
+  fn: (pruefen: boolean) => Promise<{ ueberschneidungen: Zeitraum[] }>,
+): Promise<Ergebnis> {
+  let warnung: string | undefined;
+  const r = await ausfuehren(async () => {
+    const { ueberschneidungen } = await fn(s(d, "trotz") !== "ja");
+    if (ueberschneidungen.length > 0) warnung = ueberschneidungsText(ueberschneidungen);
+  });
+  return r?.ok && warnung ? { warnung } : r;
+}
+
 export async function terminAnlegen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
-  return ausfuehren(async () => {
-    if (!s(d, "datum") || !s(d, "uhrzeit"))
-      throw new TRPCError({ code: "BAD_REQUEST", message: "Bitte Datum und Uhrzeit angeben." });
-    await (await api()).termine.anlegen({
+  if (!s(d, "datum") || !s(d, "uhrzeit")) return { fehler: "Bitte Datum und Uhrzeit angeben." };
+  return mitUeberschneidungsPruefung(d, async (pruefen) =>
+    (await api()).termine.anlegen({
       patientId: s(d, "patientId"),
       sitzungsartId: s(d, "sitzungsartId"),
       beginn: wienZuDate(s(d, "datum"), s(d, "uhrzeit")),
       anzahl: Number(s(d, "anzahl") || "1"),
-    });
-  });
+      ort: optional(d, "ort"),
+      pruefen,
+    }),
+  );
 }
 
 export async function terminStatus(_: Ergebnis, d: FormData): Promise<Ergebnis> {
@@ -189,11 +230,18 @@ export async function terminStatus(_: Ergebnis, d: FormData): Promise<Ergebnis> 
 }
 
 export async function terminVerschieben(_: Ergebnis, d: FormData): Promise<Ergebnis> {
-  return ausfuehren(async () =>
+  return mitUeberschneidungsPruefung(d, async (pruefen) =>
     (await api()).termine.verschieben({
       id: s(d, "id"),
       beginn: wienZuDate(s(d, "datum"), s(d, "uhrzeit")),
+      pruefen,
     }),
+  );
+}
+
+export async function terminOrt(_: Ergebnis, d: FormData): Promise<Ergebnis> {
+  return ausfuehren(async () =>
+    (await api()).termine.ort({ id: s(d, "id"), ort: optional(d, "ort") ?? null }),
   );
 }
 

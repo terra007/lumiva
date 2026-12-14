@@ -69,6 +69,8 @@ export const praxen = pgTable("praxen", {
   telefon: text(),
   email: text(),
   iban: text(),
+  /** Orte, an denen die Praxis Termine hat, z. B. zwei Standorte. Leer: keine Auswahl beim Termin. */
+  terminOrte: text().array().notNull().default([]),
   /** Datenschlüssel der Praxis, verschlüsselt mit dem Hauptschlüssel des Servers. */
   datenschluesselEnc: text().notNull(),
   erstelltAm: erstelltAm(),
@@ -148,6 +150,8 @@ export const termine = pgTable(
     status: terminStatus().notNull().default("geplant"),
     /** Gemeinsame Kennung aller Termine einer Serie, z. B. wöchentlich. */
     serieId: uuid(),
+    /** Einer der Orte der Praxis (praxen.terminOrte), sonst leer. */
+    ort: text(),
     honorarCent: integer().notNull(),
     ausfallhonorarCent: integer(),
     erstelltAm: erstelltAm(),

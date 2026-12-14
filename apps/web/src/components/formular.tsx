@@ -1,6 +1,7 @@
 "use client";
 import { type ReactNode, startTransition, useActionState, useEffect, useRef } from "react";
 import type { Ergebnis } from "@/server/aktionen";
+import { Zeichen } from "./zeichen";
 
 type Aktion = (vorher: Ergebnis, daten: FormData) => Promise<Ergebnis>;
 
@@ -12,6 +13,7 @@ export function Formular({
   knopfKlasse = "knopf",
   className = "flex flex-col gap-4",
   zuruecksetzen = false,
+  trotzKnopf = "Trotzdem speichern",
 }: {
   aktion: Aktion;
   children?: ReactNode;
@@ -20,6 +22,8 @@ export function Formular({
   className?: string;
   /** Felder nach Erfolg leeren, z. B. bei „Aufgabe hinzufügen“. */
   zuruecksetzen?: boolean;
+  /** Knopf unter einer Warnung (z. B. Überschneidung), der mit `trotz=ja` erneut absendet. */
+  trotzKnopf?: string;
 }) {
   const [ergebnis, ausfuehren, laeuft] = useActionState(aktion, null);
   const ref = useRef<HTMLFormElement>(null);
@@ -46,6 +50,29 @@ export function Formular({
         >
           {ergebnis.fehler}
         </p>
+      )}
+      {ergebnis?.warnung && (
+        <div role="alert" className="hinweis-box flex-col gap-2">
+          <span className="flex gap-2">
+            <Zeichen name="hinweis" className="mt-0.5 size-4 shrink-0" />
+            {ergebnis.warnung}
+          </span>
+          {/* Kein Absendeknopf: Enter in einem Feld soll weiter prüfen, nicht „trotzdem“ speichern. */}
+          <button
+            type="button"
+            className="knopf-zweit self-start"
+            disabled={laeuft}
+            onClick={() => {
+              const form = ref.current;
+              if (!form?.reportValidity()) return;
+              const daten = new FormData(form);
+              daten.set("trotz", "ja");
+              startTransition(() => ausfuehren(daten));
+            }}
+          >
+            {trotzKnopf}
+          </button>
+        </div>
       )}
       <div>
         <button type="submit" className={knopfKlasse} disabled={laeuft}>

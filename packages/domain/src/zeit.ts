@@ -54,6 +54,13 @@ export function wochenBeginn(datum: string): string {
   return tageAddieren(datum, 1 - wochentag);
 }
 
+/** Erster Tag des Monats, um so viele Monate verschoben: ("2026-12-14", 1) → "2027-01-01". */
+export function monatsBeginn(datum: string, monate = 0): string {
+  const d = new Date(`${datum.slice(0, 7)}-01T12:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + monate);
+  return d.toISOString().slice(0, 10);
+}
+
 const datumLang = new Intl.DateTimeFormat("de-AT", {
   timeZone: ZEITZONE,
   weekday: "long",

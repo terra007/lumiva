@@ -277,4 +277,70 @@ describe("LUMIVA-API", () => {
       (await api.abwesenheiten.zeitraum({ von: "2026-12-21", bis: "2026-12-27" })).abwesenheiten,
     ).toEqual([]);
   });
+
+  it("führt Orte für Termine und warnt vor Überschneidungen", async () => {
+    const olga = await benutzerAnlegen("olga", "Dr. Olga Ort");
+    let api = createCaller(await kontextFuer(olga));
+    await api.praxis.anlegen({ name: "Praxis Ort", strasse: "Ring 1", plz: "1010", ort: "Wien" });
+    api = createCaller(await kontextFuer(olga));
+    await api.praxis.orteSpeichern({ orte: ["Wien", "Eggendorf im Thale", "Wien"] });
+    expect(await api.praxis.orte()).toEqual(["Wien", "Eggendorf im Thale"]);
+
+    const [art] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
+    const { id: patientId } = await api.patienten.anlegen({
+      vorname: "Paul",
+      nachname: "Platz",
+      geburtsdatum: "1990-01-01",
+      svNummer: "1237 010180",
+      versicherungstraeger: "oegk",
+      kontakt: { telefon: "", email: "", strasse: "Gasse 1", plz: "1010", ort: "Wien" },
+    });
+    const termin = {
+      patientId,
+      sitzungsartId: art?.id ?? "",
+      beginn: new Date("2026-12-14T08:00:00Z"),
+    };
+    await api.termine.anlegen({ ...termin, ort: "Eggendorf im Thale", pruefen: true });
+    await expect(api.termine.anlegen({ ...termin, ort: "Graz" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+
+    // 30 Minuten später überschneidet sich; mit Prüfung wird nichts angelegt, nur gemeldet.
+    const spaeter = { ...termin, beginn: new Date("2026-12-14T08:30:00Z"), pruefen: true };
+    const warnung = await api.termine.anlegen(spaeter);
+    expect(warnung.anzahl).toBe(0);
+    expect(warnung.ueberschneidungen).toEqual([
+      { beginn: new Date("2026-12-14T08:00:00Z"), ende: new Date("2026-12-14T08:50:00Z") },
+    ]);
+    // Direkt anschließend passt, und „trotzdem“ legt an.
+    const danach = { ...termin, beginn: new Date("2026-12-14T08:50:00Z"), pruefen: true };
+    expect((await api.termine.anlegen(danach)).anzahl).toBe(1);
+    expect((await api.termine.anlegen({ ...spaeter, pruefen: false })).anzahl).toBe(1);
+
+    const tag = await api.termine.zeitraum({
+      von: new Date("2026-12-14T00:00:00Z"),
+      bis: new Date("2026-12-15T00:00:00Z"),
+    });
+    expect(tag.map((t) => t.ort)).toEqual(["Eggendorf im Thale", null, null]);
+    const [erster, , dritter] = tag;
+    const verschieben = (id: string | undefined) =>
+      api.termine.verschieben({ id: id ?? "", beginn: termin.beginn, pruefen: true });
+
+    // Der Termin selbst zählt nicht, nur der um 08:30.
+    expect((await verschieben(erster?.id)).ueberschneidungen).toHaveLength(1);
+    expect((await verschieben(dritter?.id)).ueberschneidungen).toHaveLength(2);
+
+    await api.termine.ort({ id: dritter?.id ?? "", ort: "Wien" });
+    // Abgesagte Termine zählen nicht mehr.
+    await api.termine.status({ id: erster?.id ?? "", status: "abgesagt" });
+    const nachAbsage = await verschieben(dritter?.id);
+    expect(nachAbsage.ueberschneidungen).toHaveLength(1);
+
+    // Entfernt die Praxis einen Ort, bleibt er an alten Terminen erhalten, neu wählbar ist er nicht.
+    await api.praxis.orteSpeichern({ orte: ["Wien"] });
+    await api.termine.ort({ id: erster?.id ?? "", ort: "Eggendorf im Thale" });
+    await expect(
+      api.termine.ort({ id: dritter?.id ?? "", ort: "Eggendorf im Thale" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
 });
