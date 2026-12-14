@@ -2,9 +2,10 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Datenbank, datenbankVerbinden, schema } from "@lumiva/db";
 import { neuerSchluessel } from "@lumiva/db/crypto";
+import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createCaller } from "./index";
-import { kiKonfiguration } from "./ki";
+import { aufgabenAusDiktat, kiKonfiguration } from "./ki";
 import { kontextErstellen } from "./kontext";
 
 let db: Datenbank;
@@ -155,5 +156,55 @@ describe("KI-Doku", () => {
       code: "SERVICE_UNAVAILABLE",
       message: "Der Transkriptionsdienst ist nicht erreichbar.",
     });
+  });
+
+  it("macht aus einem Diktat geprüfte Aufgaben-Vorschläge", async () => {
+    vi.stubEnv("LUMIVA_KI_TRANSKRIPTION_URL", `${basis}/v1`);
+    vi.stubEnv("LUMIVA_KI_SPRACHMODELL_URL", basis);
+    chatAntwort = JSON.stringify({
+      aufgaben: [
+        { titel: "  Frau Huber   zurückrufen ", faelligAm: "2099-01-02" },
+        { titel: "Befund schicken", faelligAm: "2020-01-01" }, // Vergangenheit: weg
+        { titel: "Rechnung", faelligAm: "2099-02-30" }, // kein Kalendertag: weg
+        { titel: "-", faelligAm: null }, // ohne Inhalt: weg
+      ],
+    });
+    aufrufe.length = 0;
+    const ergebnis = await (await api()).ki.aufgaben({
+      audio: new Uint8Array([1]),
+      mimeType: "audio/mp4",
+    });
+    chatAntwort = "Thema:\n- Schlaf";
+    expect(ergebnis).toEqual({
+      aufgaben: [
+        { titel: "Frau Huber zurückrufen", faelligAm: "2099-01-02" },
+        { titel: "Befund schicken", faelligAm: null },
+        { titel: "Rechnung", faelligAm: null },
+      ],
+    });
+    const chat = JSON.parse(aufrufe[1]?.body ?? "{}");
+    expect(chat.format.required).toEqual(["aufgaben"]);
+    expect(chat.messages[1].content).toMatch(/^Heute ist \w+, \d{4}-\d{2}-\d{2}\./);
+    const [eintrag] = await db
+      .select()
+      .from(schema.protokoll)
+      .where(eq(schema.protokoll.aktion, "ki-aufgaben"));
+    expect(eintrag?.objektTyp).toBe("aufgabe");
+  });
+
+  it("nimmt das Diktat als Aufgabe, wenn das Modell nichts Verwertbares liefert", async () => {
+    const k = {
+      transkriptionUrl: basis,
+      transkriptionModell: "",
+      sprachmodellUrl: basis,
+      sprachmodell: "",
+    };
+    chatAntwort = "kein JSON";
+    const lang = "Bitte ".repeat(60);
+    const [vorschlag] = await aufgabenAusDiktat(k, lang, "2026-12-14");
+    chatAntwort = "Thema:\n- Schlaf";
+    expect(vorschlag?.faelligAm).toBeNull();
+    expect(vorschlag?.titel.length).toBeLessThanOrEqual(200);
+    expect(vorschlag?.titel.endsWith("…")).toBe(true);
   });
 });

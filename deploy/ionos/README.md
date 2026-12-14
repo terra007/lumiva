@@ -30,6 +30,9 @@ Docker-Netz. Die Skripte in diesem Ordner:
   - **Mit KI** (Diktat und Sitzungsaufnahme): mindestens 8 vCPU, 32 GB RAM, 100 GB SSD. Ein Diktat
     von 5 Minuten dauert dann etwa 1 bis 2 Minuten, eine ganze Sitzung (50 Minuten) auf der CPU
     etwa 15 bis 25 Minuten.
+  - **Kleine KI** (Aufgaben diktieren, kurze Doku-Diktate) auf 4 vCPU / 8 GB: mit den kleinen
+    Modellen aus `env.beispiel` (`faster-whisper-small`, `qwen2.5:3b`). Ganze Sitzungen
+    aufzunehmen ist darauf zu langsam.
   - Die KI lässt sich jederzeit später zuschalten (Abschnitt 5), dann den Server vergrößern.
 - Bei der Bestellung einen **SSH-Schlüssel** hinterlegen statt nur ein Root-Passwort
   (Windows: `ssh-keygen -t ed25519` in PowerShell, dann den Inhalt von `~\.ssh\id_ed25519.pub`
@@ -108,8 +111,8 @@ Auf einem neuen Server: Schritte 2 und 3 wie oben, aber vorher die gesicherte `.
 
 - **Updates:** `./aktualisieren.sh` (Backup, `git pull`, neu bauen). Die Datenbank wird beim Start
   automatisch migriert.
-- **KI zuschalten:** Server auf 8 vCPU / 32 GB vergrößern, in `.env` `COMPOSE_PROFILES=ki` setzen,
-  `./einrichten.sh` ausführen. Abschalten: Zeile leeren und `docker compose up -d --remove-orphans`.
+- **KI zuschalten:** in `.env` `COMPOSE_PROFILES=ki` setzen, Modelle passend zur Servergröße
+  wählen (Abschnitt 1) und `./einrichten.sh` ausführen. Abschalten: Zeile leeren und `docker compose up -d --remove-orphans`.
 - **Zustand:** `docker compose ps`, Logs: `docker compose logs -f web`.
 - **Mobile App:** Beim Bauen der App `EXPO_PUBLIC_API_URL=https://deine-domain` setzen.
 - **E-Mail für „Passwort vergessen“:** ein Postfach anlegen (z. B. `noreply@deinedomain.at` bei
@@ -138,6 +141,9 @@ Auf einem neuen Server: Schritte 2 und 3 wie oben, aber vorher die gesicherte `.
   LUMIVA druckt die Vorlage aus der Akte („Einwilligung zum Unterschreiben drucken“). Erst mit
   eingetragenem Datum ist die Aufnahme freigeschaltet. Die Vorlage vor dem ersten Einsatz
   rechtlich prüfen lassen.
-- Jeder KI-Entwurf steht im Zugriffsprotokoll (`ki-entwurf`), ohne Inhalte.
+- **Aufgaben diktieren** (Seite Aufgaben): Die KI fasst zusammen und teilt in einzelne Aufgaben,
+  mit Fälligkeit, wenn du einen Tag nennst („bis Freitag“). Gespeichert wird erst, was du mit
+  „Übernehmen“ bestätigst.
+- Jeder KI-Entwurf steht im Zugriffsprotokoll (`ki-entwurf`, `ki-aufgaben`), ohne Inhalte.
 - Modelle wechseln: `WHISPER_MODELL` und `SPRACHMODELL` in der `.env` ändern und
   `./einrichten.sh` erneut ausführen. Genauer, aber langsamer: `Systran/faster-whisper-large-v3`.

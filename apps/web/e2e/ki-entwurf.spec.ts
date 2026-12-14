@@ -54,3 +54,17 @@ test("Expo-Webvorschau bekommt CORS-Köpfe", async ({ request }) => {
   expect(antwort.status()).toBe(401);
   expect(antwort.headers()["access-control-allow-origin"]).toBe(VORSCHAU);
 });
+
+test("Aufgaben-Diktat: gleiche Herkunftsprüfung, nur mit Anmeldung", async ({ request }) => {
+  const multipart = { audio: aufnahme().audio };
+  const fremd = await request.post("/api/ki/aufgaben", {
+    headers: { origin: "https://fremd.example" },
+    multipart,
+  });
+  expect(fremd.status()).toBe(403);
+  const app = await request.post("/api/ki/aufgaben", {
+    headers: { "x-lumiva-app": "1" },
+    multipart,
+  });
+  expect(app.status()).toBe(401);
+});
