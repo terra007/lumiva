@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AufgabenDiktat } from "@/components/aufgaben-diktat";
 import { AktionsKnopf, Formular } from "@/components/formular";
 import { Seitenkopf } from "@/components/seitenkopf";
 import { Zeichen } from "@/components/zeichen";
@@ -25,9 +26,10 @@ function Faellig({ am, heute }: { am: string; heute: string }) {
 
 export default async function Aufgaben() {
   const lumiva = await praxisApi();
-  const [offen, erledigt] = await Promise.all([
+  const [offen, erledigt, kiVerfuegbar] = await Promise.all([
     lumiva.aufgaben.liste(),
     lumiva.aufgaben.liste({ erledigt: true }),
+    lumiva.ki.verfuegbar(),
   ]);
   const heute = datumIso(new Date());
   const ueberfaellig = offen.filter((a) => a.faelligAm && a.faelligAm < heute).length;
@@ -41,7 +43,8 @@ export default async function Aufgaben() {
             : `${offen.length} offen${ueberfaellig > 0 ? `, davon ${ueberfaellig} überfällig` : ""}`
         }
       />
-      <section className="karte">
+      <section className="karte flex flex-col gap-4">
+        {kiVerfuegbar && <AufgabenDiktat />}
         <Formular
           aktion={aufgabeAnlegen}
           knopf="Hinzufügen"

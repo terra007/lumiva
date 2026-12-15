@@ -53,6 +53,27 @@ describe("Aufgaben und Protokoll", () => {
       expect(await protokoll(aktion, "aufgabe")).toHaveLength(1);
   });
 
+  it("legt mehrere Aufgaben aus einem Diktat auf einmal an, verschlüsselt", async () => {
+    const lumiva = await api();
+    expect(
+      await lumiva.aufgaben.anlegenMehrere({
+        aufgaben: [
+          { titel: "Frau Huber zurückrufen", faelligAm: "2026-12-15" },
+          { titel: "Befund an Hausarzt schicken" },
+        ],
+      }),
+    ).toEqual({ anzahl: 2 });
+    const zeilen = await db.select().from(schema.aufgaben);
+    expect(zeilen.every((z) => z.titel === null && !z.titelEnc?.includes("Huber"))).toBe(true);
+    const offen = await lumiva.aufgaben.liste();
+    expect(offen.map((a) => [a.titel, a.faelligAm])).toEqual([
+      ["Frau Huber zurückrufen", "2026-12-15"],
+      ["Befund an Hausarzt schicken", null],
+    ]);
+    await expect(lumiva.aufgaben.anlegenMehrere({ aufgaben: [] })).rejects.toThrow();
+    for (const a of offen) await lumiva.aufgaben.loeschen({ id: a.id });
+  });
+
   it("verschlüsselt alte Titel im Klartext beim Start", async () => {
     const [praxis] = await db.select().from(schema.praxen);
     await db.insert(schema.aufgaben).values({

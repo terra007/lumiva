@@ -90,6 +90,12 @@ const PFADE = {
       <path d="M12 7v5l3 2" />
     </>
   ),
+  mikrofon: (
+    <>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+    </>
+  ),
 } as const;
 
 export type ZeichenName = keyof typeof PFADE;

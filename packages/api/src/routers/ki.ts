@@ -1,14 +1,26 @@
 import { schema } from "@lumiva/db";
+import { wienDatum } from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { dokuEntwurf, KiFehler, kiKonfiguration, MAX_AUDIO_BYTES, transkribieren } from "../ki";
+import {
+  aufgabenAusDiktat,
+  dokuEntwurf,
+  HINWEIS_AUFGABEN,
+  HINWEIS_DOKU,
+  KiFehler,
+  type KiKonfiguration,
+  kiKonfiguration,
+  MAX_AUDIO_BYTES,
+  MAX_AUFGABEN_AUDIO_BYTES,
+  transkribieren,
+} from "../ki";
 import { patientLaden } from "../sichtbarkeit";
-import { router, therapeutisch } from "../trpc";
+import { inPraxis, router, therapeutisch } from "../trpc";
 import { protokollieren } from "../werkzeuge";
 
 export const kiRouter = router({
-  /** Ist auf diesem Server eine KI eingerichtet? */
-  verfuegbar: therapeutisch.query(() => kiKonfiguration() !== null),
+  /** Ist auf diesem Server eine KI eingerichtet? Nur ja/nein, auch für die Assistenz (Aufgaben). */
+  verfuegbar: inPraxis.query(() => kiKonfiguration() !== null),
 
   /**
    * Aufnahme zu Doku-Entwurf. Hier wird nichts gespeichert: die Aufnahme nie, das Transkript
@@ -27,13 +39,7 @@ export const kiRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const k = kiKonfiguration();
-      if (!k) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: "Auf diesem Server ist keine KI eingerichtet.",
-        });
-      }
+      const k = konfigurationOderFehler();
       if (input.audio.byteLength > MAX_AUDIO_BYTES) {
         throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Die Aufnahme ist zu lang." });
       }
@@ -47,21 +53,71 @@ export const kiRouter = router({
       }
       // Vor der Verarbeitung protokollieren: Auch ein fehlgeschlagener Versuch ist ein Aktenzugriff.
       await protokollieren(ctx, "ki-entwurf", "patient", patient.id, { modus: input.modus });
-      try {
-        const transkript = await transkribieren(k, input.audio, input.mimeType);
-        if (!transkript) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "In der Aufnahme war keine Sprache zu erkennen.",
-          });
-        }
+      return mitKi(async () => {
+        const transkript = await sprache(k, input.audio, input.mimeType, HINWEIS_DOKU);
         const entwurf = await dokuEntwurf(k, transkript, input.art, input.modus);
         return { transkript, entwurf };
-      } catch (e) {
-        if (e instanceof KiFehler) {
-          throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: e.message });
-        }
-        throw e;
+      });
+    }),
+
+  /**
+   * Diktat zu Aufgaben-Vorschlägen: verdichtet, aufgeteilt, mit Fälligkeit, wenn genannt.
+   * Gespeichert wird nichts; der Benutzer prüft die Vorschläge und übernimmt sie selbst
+   * (aufgaben.anlegenMehrere). Auch für die Assistenz: Aufgaben sind keine Akteninhalte.
+   */
+  aufgaben: inPraxis
+    .input(
+      z.object({
+        audio: z.instanceof(Uint8Array).refine((a) => a.byteLength > 0, "Aufnahme ist leer"),
+        mimeType: z.string().regex(/^audio\/[\w.+-]+(;.*)?$/),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const k = konfigurationOderFehler();
+      if (input.audio.byteLength > MAX_AUFGABEN_AUDIO_BYTES) {
+        throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Die Aufnahme ist zu lang." });
       }
+      // Ohne Inhalte; das Diktat kann Patienten nennen.
+      await protokollieren(ctx, "ki-aufgaben", "aufgabe", null);
+      return mitKi(async () => {
+        const transkript = await sprache(k, input.audio, input.mimeType, HINWEIS_AUFGABEN);
+        // Nur die Vorschläge zurück: Das wörtliche Diktat braucht der Browser nicht.
+        return { aufgaben: await aufgabenAusDiktat(k, transkript, wienDatum(new Date())) };
+      });
     }),
 });
+
+function konfigurationOderFehler(): KiKonfiguration {
+  const k = kiKonfiguration();
+  if (!k) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Auf diesem Server ist keine KI eingerichtet.",
+    });
+  }
+  return k;
+}
+
+/** Transkript oder Fehler, wenn nichts Gesprochenes zu erkennen war. */
+async function sprache(...argumente: Parameters<typeof transkribieren>): Promise<string> {
+  const transkript = await transkribieren(...argumente);
+  if (!transkript) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "In der Aufnahme war keine Sprache zu erkennen.",
+    });
+  }
+  return transkript;
+}
+
+/** Fehler der KI-Dienste als „nicht verfügbar“ melden, ohne Inhalte. */
+async function mitKi<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof KiFehler) {
+      throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: e.message });
+    }
+    throw e;
+  }
+}

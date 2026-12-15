@@ -377,6 +377,17 @@ export async function aufgabeAnlegen(_: Ergebnis, d: FormData): Promise<Ergebnis
   );
 }
 
+/** Geprüfte Vorschläge aus einem Diktat übernehmen (Felder „titel“ und „faelligAm“ je Zeile). */
+export async function aufgabenUebernehmen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
+  const faellig = d.getAll("faelligAm").map((f) => String(f).trim());
+  const aufgaben = d
+    .getAll("titel")
+    .map((t, i) => ({ titel: String(t).trim(), faelligAm: faellig[i] || undefined }))
+    .filter((a) => a.titel);
+  if (aufgaben.length === 0) return { fehler: "Keine Aufgabe zum Übernehmen." };
+  return ausfuehren(async () => (await api()).aufgaben.anlegenMehrere({ aufgaben }));
+}
+
 export async function aufgabeErledigen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
   return ausfuehren(async () =>
     (await api()).aufgaben.erledigen({ id: s(d, "id"), erledigt: s(d, "erledigt") === "ja" }),

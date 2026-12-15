@@ -15,6 +15,52 @@ function titelLesen(praxis: Parameters<typeof dec>[0], a: Aufgabe): string {
   return a.titelEnc ? dec(praxis, "aufgaben.titel", a.id, a.titelEnc) : (a.titel ?? "");
 }
 
+const neueAufgabe = z.object({
+  titel: z.string().trim().min(1).max(200),
+  faelligAm: z.iso.date().optional(),
+  patientId: z.uuid().optional(),
+});
+
+/**
+ * Speichert Aufgaben des angemeldeten Benutzers (Titel verschlüsselt) samt Protokoll,
+ * beides in einer Transaktion. Gibt die Anzahl zurück.
+ */
+async function aufgabenSpeichern(
+  ctx: {
+    db: Datenbank;
+    praxis: Parameters<typeof enc>[0] & { id: string };
+    benutzer: { id: string };
+  },
+  aufgaben: z.infer<typeof neueAufgabe>[],
+  details: Record<string, boolean>,
+): Promise<number> {
+  const zeilen = aufgaben.map((a) => {
+    const id = randomUUID();
+    return {
+      id,
+      praxisId: ctx.praxis.id,
+      zustaendigId: ctx.benutzer.id,
+      titelEnc: enc(ctx.praxis, "aufgaben.titel", id, a.titel),
+      faelligAm: a.faelligAm ?? null,
+      patientId: a.patientId ?? null,
+    };
+  });
+  await ctx.db.transaction(async (tx) => {
+    await tx.insert(schema.aufgaben).values(zeilen);
+    await tx.insert(schema.protokoll).values(
+      zeilen.map((z) => ({
+        praxisId: ctx.praxis.id,
+        benutzerId: ctx.benutzer.id,
+        aktion: "angelegt",
+        objektTyp: "aufgabe",
+        objektId: z.id,
+        details,
+      })),
+    );
+  });
+  return zeilen.length;
+}
+
 export const aufgabenRouter = router({
   liste: inPraxis
     .input(
@@ -58,26 +104,23 @@ export const aufgabenRouter = router({
       });
     }),
 
-  anlegen: inPraxis
+  anlegen: inPraxis.input(neueAufgabe).mutation(async ({ ctx, input }) => {
+    if (input.patientId) await patientLaden(ctx, input.patientId);
+    await aufgabenSpeichern(ctx, [input], { mitPatient: !!input.patientId });
+  }),
+
+  /** Mehrere auf einmal, z. B. die geprüften Vorschläge aus einem Diktat (ki.aufgaben). */
+  anlegenMehrere: inPraxis
     .input(
       z.object({
-        titel: z.string().trim().min(1).max(200),
-        faelligAm: z.iso.date().optional(),
-        patientId: z.uuid().optional(),
+        aufgaben: z
+          .array(neueAufgabe.omit({ patientId: true }))
+          .min(1)
+          .max(20),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      if (input.patientId) await patientLaden(ctx, input.patientId);
-      const id = randomUUID();
-      await ctx.db.insert(schema.aufgaben).values({
-        id,
-        praxisId: ctx.praxis.id,
-        zustaendigId: ctx.benutzer.id,
-        titelEnc: enc(ctx.praxis, "aufgaben.titel", id, input.titel),
-        faelligAm: input.faelligAm ?? null,
-        patientId: input.patientId ?? null,
-      });
-      await protokollieren(ctx, "angelegt", "aufgabe", id, { mitPatient: !!input.patientId });
+      return { anzahl: await aufgabenSpeichern(ctx, input.aufgaben, { diktat: true }) };
     }),
 
   erledigen: inPraxis

@@ -37,6 +37,9 @@ export function kiKonfiguration(env: NodeJS.ProcessEnv = process.env): KiKonfigu
 /** Größte erlaubte Aufnahme: reicht für rund eine Stunde Sprache als Opus. */
 export const MAX_AUDIO_BYTES = 40 * 1024 * 1024;
 
+/** Aufgaben-Diktate sind kurz: 5 MB sind bei 32 kbit/s rund 20 Minuten. */
+export const MAX_AUFGABEN_AUDIO_BYTES = 5 * 1024 * 1024;
+
 export class KiFehler extends Error {}
 
 /**
@@ -85,11 +88,18 @@ async function anfrage(url: string, inhalt: Request, dienst: string): Promise<un
   });
 }
 
+export const HINWEIS_DOKU =
+  "Dokumentation einer Psychotherapie-Sitzung. Patientin, Patient, Therapie.";
+export const HINWEIS_AUFGABEN =
+  "Aufgaben einer Psychotherapie-Praxis: Befund, Hausarzt, Rückruf, Termin, Rechnung, ÖGK.";
+
 /** Sprache zu Text (Deutsch). */
 export async function transkribieren(
   k: KiKonfiguration,
   audio: Uint8Array,
   mimeType: string,
+  /** Fachwortschatz als Hinweis, je nach Verwendung (HINWEIS_DOKU, HINWEIS_AUFGABEN). */
+  hinweis: string,
 ): Promise<string> {
   const form = new FormData();
   const endung = mimeType.includes("mp4") ? "m4a" : mimeType.includes("ogg") ? "ogg" : "webm";
@@ -105,11 +115,8 @@ export async function transkribieren(
   // („Untertitel im Auftrag des ZDF“), die dann im Entwurf landen.
   form.append("temperature", "0");
   form.append("vad_filter", "true");
-  // Fachwortschatz als Hinweis verbessert die Erkennung, ohne Inhalte vorzugeben.
-  form.append(
-    "prompt",
-    "Dokumentation einer Psychotherapie-Sitzung. Patientin, Patient, Therapie.",
-  );
+  // Der Hinweis verbessert die Erkennung von Fachwörtern, ohne Inhalte vorzugeben.
+  form.append("prompt", hinweis);
   const { text } = (await anfrage(
     `${k.transkriptionUrl}/audio/transcriptions`,
     new Request("http://lumiva/", { method: "POST", body: form }),
@@ -158,15 +165,14 @@ Antwort:
 - Intervention: Atemübung, hat gut getan
 - Vereinbarung: Atemübung jeden Abend`;
 
-/** Doku-Entwurf aus dem Transkript. Der Therapeut prüft und speichert selbst. */
-export async function dokuEntwurf(
+/**
+ * Eine Anfrage an das Sprachmodell über die native Schnittstelle von Ollama, weil nur sie die
+ * Kontextlänge setzen lässt. Ohne Zufall (temperature 0). `format`: JSON-Schema der Antwort.
+ */
+async function chat(
   k: KiKonfiguration,
-  transkript: string,
-  art: DokuArt,
-  modus: keyof typeof QUELLE,
+  a: { system: string; user: string; numCtx: number; format?: object },
 ): Promise<string> {
-  // Native Schnittstelle von Ollama, weil nur sie die Kontextlänge setzen lässt. Mit der
-  // Voreinstellung (2k bis 4k Token) würde ein Sitzungstranskript stillschweigend gekürzt.
   const daten = (await anfrage(
     `${k.sprachmodellUrl}/api/chat`,
     new Request("http://lumiva/", {
@@ -175,19 +181,132 @@ export async function dokuEntwurf(
       body: JSON.stringify({
         model: k.sprachmodell,
         stream: false,
-        options: { temperature: 0, num_ctx: 32_768 },
+        format: a.format,
+        options: { temperature: 0, num_ctx: a.numCtx },
         messages: [
-          { role: "system", content: `${ANWEISUNG}\n${QUELLE[modus]}` },
-          {
-            role: "user",
-            content: `Art des Eintrags: ${ART_TEXT[art]}\n\nQuelle:\n${transkript}`,
-          },
+          { role: "system", content: a.system },
+          { role: "user", content: a.user },
         ],
       }),
     }),
     "Sprachmodell-Dienst",
   )) as { message?: { content?: string } };
-  const entwurf = (daten.message?.content ?? "").trim();
+  return (daten.message?.content ?? "").trim();
+}
+
+/** Doku-Entwurf aus dem Transkript. Der Therapeut prüft und speichert selbst. */
+export async function dokuEntwurf(
+  k: KiKonfiguration,
+  transkript: string,
+  art: DokuArt,
+  modus: keyof typeof QUELLE,
+): Promise<string> {
+  // Mit der Voreinstellung (2k bis 4k Token) würde ein Sitzungstranskript stillschweigend gekürzt.
+  const entwurf = await chat(k, {
+    system: `${ANWEISUNG}\n${QUELLE[modus]}`,
+    user: `Art des Eintrags: ${ART_TEXT[art]}\n\nQuelle:\n${transkript}`,
+    numCtx: 32_768,
+  });
   // Liefert das Modell nichts Verwertbares, bleibt die Quelle selbst der Entwurf.
   return /[\p{L}\p{N}]/u.test(entwurf) ? entwurf : transkript;
+}
+
+/** Ein Vorschlag aus einem Aufgaben-Diktat. Der Benutzer prüft und übernimmt ihn selbst. */
+export type AufgabenVorschlag = { titel: string; faelligAm: string | null };
+
+/** Höchstlänge eines Aufgabentitels (wie aufgaben.anlegen). */
+const TITEL_MAX = 200;
+const VORSCHLAEGE_MAX = 10;
+
+const AUFGABEN_ANWEISUNG = `Du hilfst in einer psychotherapeutischen Praxis in Österreich, Aufgaben festzuhalten.
+Aus einem gesprochenen Diktat machst du eine Liste von Aufgaben.
+Regeln:
+- Jede Aufgabe ist kurz und klar, im Infinitiv, höchstens 12 Wörter, z. B. „Befund an Hausarzt schicken“.
+- Nennt das Diktat mehrere Dinge, wird jedes eine eigene Aufgabe. Eine Sache ergibt eine Aufgabe.
+- Fasse zusammen: Lass Füllwörter, Wiederholungen und Begründungen weg. Erfinde nichts dazu und
+  lass nichts weg, was zu tun ist. Namen übernimmst du so, wie sie gesagt werden.
+- faelligAm nur, wenn das Diktat einen Tag oder eine Frist nennt („morgen“, „bis Freitag“,
+  „am 3. Jänner“). Rechne vom heutigen Datum aus und schreibe JJJJ-MM-TT. Sonst null.
+- Antworte nur mit dem JSON-Objekt.
+
+Beispiel (heute ist Montag, 2026-12-14): „Ähm, ich muss noch den Befund von Herrn Berger an den
+Hausarzt schicken, und bis Freitag die Rechnung für die ÖGK fertig machen, ja, und morgen Frau
+Huber zurückrufen wegen dem Termin.“
+Antwort: {"aufgaben":[{"titel":"Befund von Herrn Berger an Hausarzt schicken","faelligAm":null},
+{"titel":"Rechnung für die ÖGK fertig machen","faelligAm":"2026-12-18"},
+{"titel":"Frau Huber wegen Termin zurückrufen","faelligAm":"2026-12-15"}]}`;
+
+/** Antwortformat für Ollama (strukturierte Ausgabe): Das Modell kann nur dieses JSON liefern. */
+const AUFGABEN_FORMAT = {
+  type: "object",
+  properties: {
+    aufgaben: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          titel: { type: "string" },
+          faelligAm: { type: ["string", "null"] },
+        },
+        required: ["titel", "faelligAm"],
+      },
+    },
+  },
+  required: ["aufgaben"],
+} as const;
+
+const WOCHENTAG = new Intl.DateTimeFormat("de-AT", { weekday: "long", timeZone: "UTC" });
+
+/** Kürzt auf die Höchstlänge, möglichst an einer Wortgrenze. */
+function kuerzen(text: string, max = TITEL_MAX): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const schnitt = t.slice(0, max - 1);
+  const leer = schnitt.lastIndexOf(" ");
+  return `${(leer > max / 2 ? schnitt.slice(0, leer) : schnitt).trimEnd()}…`;
+}
+
+/** Nur echte Kalendertage ab heute; alles andere (auch Vergangenes) fällt weg. */
+function faelligkeit(wert: unknown, heute: string): string | null {
+  if (typeof wert !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(wert)) return null;
+  const d = new Date(`${wert}T12:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== wert) return null;
+  return wert >= heute ? wert : null;
+}
+
+/**
+ * Aufgaben aus einem Diktat: verdichtet und aufgeteilt, mit Fälligkeit, wenn genannt.
+ * `heute` ist das Kalenderdatum in Wien (JJJJ-MM-TT), damit „morgen“ stimmt.
+ */
+export async function aufgabenAusDiktat(
+  k: KiKonfiguration,
+  transkript: string,
+  heute: string,
+): Promise<AufgabenVorschlag[]> {
+  const wochentag = WOCHENTAG.format(new Date(`${heute}T12:00:00Z`));
+  const antwort = await chat(k, {
+    system: AUFGABEN_ANWEISUNG,
+    user: `Heute ist ${wochentag}, ${heute}.\n\nDiktat:\n${transkript}`,
+    // Aufgaben-Diktate sind kurz (höchstens 5 MB, rund 20 Minuten): 8k Token reichen und sparen
+    // auf kleinen Servern Arbeitsspeicher.
+    numCtx: 8192,
+    format: AUFGABEN_FORMAT,
+  });
+  const roh = (() => {
+    try {
+      return JSON.parse(antwort) as unknown;
+    } catch {
+      return null;
+    }
+  })();
+  const liste = (roh as { aufgaben?: unknown } | null)?.aufgaben;
+  const vorschlaege = (Array.isArray(liste) ? liste : [])
+    .map((a: { titel?: unknown; faelligAm?: unknown }) => ({
+      titel: typeof a?.titel === "string" ? kuerzen(a.titel) : "",
+      faelligAm: faelligkeit(a?.faelligAm, heute),
+    }))
+    .filter((a) => /[\p{L}\p{N}]/u.test(a.titel))
+    .slice(0, VORSCHLAEGE_MAX);
+  // Liefert das Modell nichts Verwertbares, wird das Diktat selbst zur Aufgabe.
+  return vorschlaege.length > 0 ? vorschlaege : [{ titel: kuerzen(transkript), faelligAm: null }];
 }
