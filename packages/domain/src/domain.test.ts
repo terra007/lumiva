@@ -3,6 +3,8 @@ import {
   fehlendeKostenzuschussAngaben,
   formatEuro,
   formatHonorarnoteNummer,
+  ICD10_FORMAT,
+  ICD10_KATALOG,
   istGueltigeSvNummer,
   kostenzuschussHinweise,
   kostenzuschussHonorarnoteSchema,
@@ -197,5 +199,30 @@ describe("Zeit in Wien", () => {
     expect(wochenBeginn("2026-11-07")).toBe("2026-11-02");
     expect(wochenBeginn("2026-11-02")).toBe("2026-11-02");
     expect(wochenBeginn("2026-11-08")).toBe("2026-11-02");
+  });
+});
+
+describe("ICD-10-Katalog", () => {
+  it("enthält alle gültigen F-Codes der ICD-10 BMASGPK 2026, eindeutig und im richtigen Format", () => {
+    const codes = ICD10_KATALOG.map((e) => e.code);
+    expect(codes.filter((c) => c.startsWith("F"))).toHaveLength(407);
+    expect(new Set(codes).size).toBe(codes.length);
+    expect(codes.every((c) => ICD10_FORMAT.test(c))).toBe(true);
+    // Stichproben aus allen Blöcken, auch selten verwendete
+    for (const c of [
+      "F00.0",
+      "F10.2",
+      "F20.0",
+      "F32.1",
+      "F43.1",
+      "F50.0",
+      "F60.3",
+      "F84.0",
+      "F90.0",
+      "F99",
+    ])
+      expect(codes).toContain(c);
+    // Dreistellige Überschriften mit Untergruppen sind keine gültigen Codes
+    expect(codes).not.toContain("F32");
   });
 });
