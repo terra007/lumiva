@@ -20,6 +20,7 @@ export function Icd10Auswahl({ name, label }: { name: string; label: string }) {
   const [offen, setOffen] = useState(false);
   const [markiert, setMarkiert] = useState(0);
   const wurzel = useRef<HTMLDivElement>(null);
+  const listenFeld = useRef<HTMLUListElement>(null);
   const listeId = useId();
 
   // Nach „Eintrag speichern“ setzt das Formular seine Felder zurück, die Auswahl mit.
@@ -66,10 +67,16 @@ export function Icd10Auswahl({ name, label }: { name: string; label: string }) {
       !gewaehlt.includes(eigener) &&
       !ICD10_KATALOG.some((e) => e.code.startsWith(eigener))
     ) {
-      return [...liste, { code: eigener, text: "Code übernehmen" }].slice(0, 50);
+      return [...liste, { code: eigener, text: "Code übernehmen" }];
     }
-    return liste.slice(0, 50);
+    // Ohne Eingabe der ganze Katalog, mit Eingabe nur die Treffer.
+    return liste;
   }, [suche, gewaehlt]);
+
+  // Mit den Pfeiltasten markierte Zeile in der langen Liste sichtbar halten.
+  useEffect(() => {
+    listenFeld.current?.children[markiert]?.scrollIntoView({ block: "nearest" });
+  }, [markiert]);
 
   function waehlen(code: string) {
     setGewaehlt((g) => (g.includes(code) ? g : [...g, code]));
@@ -137,6 +144,7 @@ export function Icd10Auswahl({ name, label }: { name: string; label: string }) {
       </div>
       {offen && treffer.length > 0 && (
         <ul
+          ref={listenFeld}
           id={listeId}
           className="absolute top-full right-0 left-0 z-20 mt-1 max-h-72 overflow-y-auto rounded-xl border border-line bg-background p-1 font-normal shadow-lg"
         >
