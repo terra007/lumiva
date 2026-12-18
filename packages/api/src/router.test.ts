@@ -311,10 +311,16 @@ describe("LUMIVA-API", () => {
       patientId,
       sitzungsartId: art?.id ?? "",
       beginn: new Date("2026-12-14T08:00:00Z"),
+      ort: "Wien",
     };
     await api.termine.anlegen({ ...termin, ort: "Eggendorf im Thale", pruefen: true });
     await expect(api.termine.anlegen({ ...termin, ort: "Graz" })).rejects.toMatchObject({
       code: "BAD_REQUEST",
+    });
+    // Hat die Praxis Orte, muss jeder Termin einen haben.
+    await expect(api.termine.anlegen({ ...termin, ort: null })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Bitte wähle, wo die Sitzung stattfindet.",
     });
 
     // 30 Minuten später überschneidet sich; mit Prüfung wird nichts angelegt, nur gemeldet.
@@ -333,7 +339,7 @@ describe("LUMIVA-API", () => {
       von: new Date("2026-12-14T00:00:00Z"),
       bis: new Date("2026-12-15T00:00:00Z"),
     });
-    expect(tag.map((t) => t.ort)).toEqual(["Eggendorf im Thale", null, null]);
+    expect(tag.map((t) => t.ort)).toEqual(["Eggendorf im Thale", "Wien", "Wien"]);
     const [erster, , dritter] = tag;
     const verschieben = (id: string | undefined) =>
       api.termine.verschieben({ id: id ?? "", beginn: termin.beginn, pruefen: true });
@@ -343,6 +349,9 @@ describe("LUMIVA-API", () => {
     expect((await verschieben(dritter?.id)).ueberschneidungen).toHaveLength(2);
 
     await api.termine.ort({ id: dritter?.id ?? "", ort: "Wien" });
+    await expect(api.termine.ort({ id: dritter?.id ?? "", ort: null })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
     // Abgesagte Termine zählen nicht mehr.
     await api.termine.status({ id: erster?.id ?? "", status: "abgesagt" });
     const nachAbsage = await verschieben(dritter?.id);

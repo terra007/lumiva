@@ -153,12 +153,15 @@ test("Orte, Warnung vor Überschneidung und Tag- und Monatsansicht im Kalender",
   await patientAnlegen(page, "Clara", "Moser");
   await page.goto("/kalender?am=2026-11-09&datum=2026-11-11&uhrzeit=10:00");
   const formular = page.locator("#neuer-termin");
+  // Hat die Praxis Orte, ist der Ort Pflicht.
+  await expect(formular.getByLabel("Ort")).toHaveAttribute("required", "");
   await formular.getByLabel("Ort").selectOption("Eggendorf im Thale");
   await formular.getByRole("button", { name: "Termin anlegen" }).click();
   await expect(page.getByRole("link", { name: /10:00 Clara Moser Ort: Eggendorf/ })).toBeVisible();
 
   // Eine halbe Stunde später überschneidet sich: erst Warnung, dann „Trotzdem anlegen“.
   await formular.getByLabel("Uhrzeit").fill("10:30");
+  await formular.getByLabel("Ort").selectOption("Wien");
   await formular.getByRole("button", { name: "Termin anlegen" }).click();
   await expect(formular.getByRole("alert")).toContainText(
     "Überschneidet sich mit einem Termin am 11.11.2026, 10:00–10:50.",

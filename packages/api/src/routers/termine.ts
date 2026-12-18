@@ -105,10 +105,20 @@ async function ueberschneidendeTermine(
   return ueberschneidungen(geplant, bestehend);
 }
 
-/** Ort eines Termins: einer der Orte der Praxis oder keiner. */
+/**
+ * Ort eines Termins: einer der Orte der Praxis. Hat die Praxis Orte, ist er Pflicht;
+ * ohne Orte bleibt er leer.
+ */
 async function ortPruefen(ctx: Parameters<typeof patientLaden>[0], ort: string | null | undefined) {
-  if (!ort) return null;
-  if (!(await praxisOrte(ctx.db, ctx.praxis.id)).includes(ort)) {
+  const orte = await praxisOrte(ctx.db, ctx.praxis.id);
+  if (!ort) {
+    if (orte.length === 0) return null;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Bitte wähle, wo die Sitzung stattfindet.",
+    });
+  }
+  if (!orte.includes(ort)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Diesen Ort gibt es in der Praxis nicht.",
