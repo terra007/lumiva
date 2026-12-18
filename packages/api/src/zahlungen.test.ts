@@ -16,7 +16,28 @@ const hellocash = {
   /** Nächste Antwort auf POST /invoices ersetzen, z. B. durch einen Fehler. */
   stoerung: null as null | "netz" | "steuersatz",
   naechsteId: 500,
+  /** Geparkte Belege (parked invoices) und gebuchte Belege, wie die Kasse sie führt. */
+  geparkt: new Map<number, { name: string; items: { name: string; price: number }[] }>(),
+  belege: new Map<
+    number,
+    { gross_total: number; items: { name: string }[]; payment_methods: { name: string }[] }
+  >(),
 };
+
+/** Was die Praxis in der helloCash-App tut: geparkten Beleg mit Karte (Tap to Pay) kassieren. */
+function inDerAppKassieren(geparktId: number) {
+  const g = hellocash.geparkt.get(geparktId);
+  if (!g) throw new Error("nicht geparkt");
+  hellocash.geparkt.delete(geparktId);
+  const id = ++hellocash.naechsteId;
+  const brutto = g.items.reduce((s, i) => s + i.price, 0);
+  hellocash.belege.set(id, {
+    gross_total: brutto,
+    items: g.items,
+    payment_methods: [{ name: "Mollie Tap to Pay" }],
+  });
+  return id;
+}
 
 async function hellocashAttrappe(eingabe: string | URL | Request, init?: RequestInit) {
   const url = new URL(String(eingabe));
@@ -53,6 +74,32 @@ async function hellocashAttrappe(eingabe: string | URL | Request, init?: Request
       201,
     );
   }
+  if (p === "/parked-invoices" && methode === "POST") {
+    const id = ++hellocash.naechsteId;
+    hellocash.geparkt.set(id, { name: body.name, items: body.items });
+    return json({ data: { id, name: body.name } }, 201);
+  }
+  const park = p.match(/^\/parked-invoices\/(\d+)(\/discard)?$/);
+  if (park) {
+    const id = Number(park[1]);
+    if (!hellocash.geparkt.has(id))
+      return json({ error: { code: "not_found", message: "Parked invoice not found" } }, 404);
+    if (park[2]) hellocash.geparkt.delete(id);
+    return json({ data: { id } });
+  }
+  if (p === "/invoices" && methode === "GET")
+    return json({
+      data: [...hellocash.belege].map(([id, b]) => ({ id, gross_total: b.gross_total })),
+    });
+  const beleg = p.match(/^\/invoices\/(\d+)$/);
+  if (beleg && hellocash.belege.has(Number(beleg[1])))
+    return json({
+      data: {
+        id: Number(beleg[1]),
+        invoice_number: `R-${beleg[1]}`,
+        ...hellocash.belege.get(Number(beleg[1])),
+      },
+    });
   if (/^\/invoices\/\d+\/cancellation$/.test(p) && methode === "POST")
     return json({ data: { status: "cancelled" } }, 201);
   return json({ error: { code: "not_found" } }, 404);
@@ -354,5 +401,118 @@ describe("Kassieren nach der Sitzung", () => {
     await kassieren(c.id);
     const voll = await api.honorarnoten.ausstellen({ patientId, terminIds: [c.id] });
     expect((await api.honorarnoten.liste()).find((n) => n.id === voll.id)?.bezahltAm).toBe(heute);
+  });
+
+  it("Karte mit Tap to Pay: parkt den Beleg, erkennt das Kassieren in der helloCash-App", async () => {
+    const api = createCaller(await kontextFuer(maria));
+    const [patient] = await api.patienten.liste();
+    const [einzel] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
+    const sitzung = async (tag: string) => {
+      await api.termine.anlegen({
+        patientId: patient?.id ?? "",
+        sitzungsartId: einzel?.id ?? "",
+        beginn: new Date(`${tag}T17:00:00Z`),
+      });
+      const [t] = await api.termine.zeitraum({
+        von: new Date(`${tag}T00:00:00Z`),
+        bis: new Date(`${tag}T23:00:00Z`),
+      });
+      if (!t) throw new Error("kein Termin");
+      return t;
+    };
+    const a = await sitzung("2026-12-01");
+    // Erst nach „Erledigt“.
+    await expect(api.zahlungen.parken({ terminId: a.id })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    await api.termine.status({ id: a.id, status: "erledigt" });
+
+    const geparkt = await api.zahlungen.parken({ terminId: a.id });
+    expect(geparkt).toMatchObject({
+      betragCent: 9000,
+      name: expect.stringMatching(/^Sitzung 01\.12\. 18:00 · LV-[0-9A-F]{8}$/),
+    });
+    const anfrage = letzte(/\/parked-invoices$/);
+    // In helloCash nur Datum, Uhrzeit, Betrag und eine Referenz, kein Name.
+    expect(anfrage?.body).toEqual({
+      name: expect.stringMatching(/^Sitzung 01\.12\. 18:00 · LV-[0-9A-F]{8}$/),
+      items: [
+        {
+          name: expect.stringMatching(/^Honorar Sitzung 01\.12\.2026 · LV-[0-9A-F]{8}$/),
+          quantity: 1,
+          price: 90,
+          tax_rate: 0,
+        },
+      ],
+    });
+    expect(JSON.stringify(anfrage?.body)).not.toMatch(/Anna|Berger|F32/);
+    // Nochmal: derselbe geparkte Beleg, kein zweiter.
+    expect(await api.zahlungen.parken({ terminId: a.id })).toEqual(geparkt);
+    expect(hellocash.geparkt.size).toBe(1);
+
+    const [mitPark] = await api.termine.zeitraum({
+      von: new Date("2026-12-01T00:00:00Z"),
+      bis: new Date("2026-12-02T00:00:00Z"),
+    });
+    expect(mitPark?.geparkt).toBe(geparkt.zahlungId);
+    // Solange der Beleg geparkt ist, bleibt die Sitzung, wie sie ist.
+    await expect(api.termine.status({ id: a.id, status: "abgesagt" })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("Geparkt"),
+    });
+    await expect(
+      api.honorarnoten.ausstellen({ patientId: patient?.id ?? "", terminIds: [a.id] }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await api.zahlungen.geparkt({ zahlungId: geparkt.zahlungId })).toEqual({
+      status: "offen",
+      betragCent: 9000,
+    });
+
+    // In der helloCash-App mit Tap to Pay kassiert: LUMIVA findet den Beleg und vermerkt ihn.
+    const [geparktId] = [...hellocash.geparkt.keys()];
+    const belegId = inDerAppKassieren(geparktId ?? 0);
+    expect(await api.zahlungen.geparkt({ zahlungId: geparkt.zahlungId })).toEqual({
+      status: "bezahlt",
+      betragCent: 9000,
+      zahlungsart: "Mollie Tap to Pay",
+      belegNummer: `R-${belegId}`,
+    });
+    const [bezahlt] = await api.termine.zeitraum({
+      von: new Date("2026-12-01T00:00:00Z"),
+      bis: new Date("2026-12-02T00:00:00Z"),
+    });
+    expect(bezahlt).toMatchObject({ geparkt: null, kassieren: null });
+    expect(bezahlt?.bezahltAm).not.toBeNull();
+
+    // Doch bar: Der geparkte Beleg wird in helloCash verworfen, dann bar gebucht.
+    const b = await sitzung("2026-12-02");
+    await api.termine.status({ id: b.id, status: "erledigt" });
+    const zweiter = await api.zahlungen.parken({ terminId: b.id });
+    expect(hellocash.geparkt.size).toBe(1);
+    await api.zahlungen.kassieren({ terminId: b.id, zahlungsart: "Bar" });
+    expect(hellocash.geparkt.size).toBe(0);
+    expect(letzte(/\/discard$/)).toBeTruthy();
+    expect(await api.zahlungen.geparkt({ zahlungId: zweiter.zahlungId })).toMatchObject({
+      status: "verworfen",
+    });
+
+    // In helloCash verworfen: Das lässt sich nicht sicher erkennen, also nichts vermuten.
+    // Erst „Beleg zurückziehen“ macht die Sitzung wieder offen.
+    const c = await sitzung("2026-12-03");
+    await api.termine.status({ id: c.id, status: "erledigt" });
+    const dritter = await api.zahlungen.parken({ terminId: c.id });
+    hellocash.geparkt.clear();
+    expect(await api.zahlungen.geparkt({ zahlungId: dritter.zahlungId })).toMatchObject({
+      status: "unklar",
+    });
+    await expect(api.zahlungen.parken({ terminId: c.id })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    await api.zahlungen.parkZurueckziehen({ zahlungId: dritter.zahlungId });
+    expect(await api.zahlungen.geparkt({ zahlungId: dritter.zahlungId })).toMatchObject({
+      status: "verworfen",
+    });
+    const neu = await api.zahlungen.parken({ terminId: c.id });
+    expect(neu.zahlungId).not.toBe(dritter.zahlungId);
   });
 });

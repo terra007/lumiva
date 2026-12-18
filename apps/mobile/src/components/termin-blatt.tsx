@@ -35,7 +35,16 @@ function Inhalt({ termin: t, schliessen }: { termin: Termin; schliessen: () => v
   const [datum, setDatum] = useState(wienDatum(t.beginn));
   const [zeit, setZeit] = useState<string | null>(uhrzeit(t.beginn));
   const fertig = () => termineNeuLaden(qc, trpc);
-  const status = useMutation(trpc.termine.status.mutationOptions({ onSuccess: fertig }));
+  // Nach „Erledigt“ gleich fragen, wie bezahlt wird.
+  const [gleichKassieren, setGleichKassieren] = useState(false);
+  const status = useMutation(
+    trpc.termine.status.mutationOptions({
+      onSuccess: (_, v) => {
+        setGleichKassieren(v.status === "erledigt");
+        return fertig();
+      },
+    }),
+  );
   const verschieben = useMutation(trpc.termine.verschieben.mutationOptions({ onSuccess: fertig }));
   const loeschen = useMutation(
     trpc.termine.loeschen.mutationOptions({
@@ -82,7 +91,14 @@ function Inhalt({ termin: t, schliessen }: { termin: Termin; schliessen: () => v
         {t.bezahltAm && <Abzeichen text={`Bezahlt am ${formatDatum(t.bezahltAm)}`} art="akzent" />}
         {t.serieId && <Abzeichen text="Serie" art="geplant" />}
       </View>
-      <KassierenKnopf terminId={t.id} kassieren={t.kassieren} />
+      <KassierenKnopf
+        // Neu aufbauen, damit es nach „Erledigt“ gleich aufgeklappt beginnt.
+        key={gleichKassieren ? "nach-erledigt" : "termin"}
+        terminId={t.id}
+        kassieren={t.kassieren}
+        geparkt={t.geparkt}
+        geoeffnet={gleichKassieren}
+      />
       {fehler && <Fehler text={fehlerText(fehler)} />}
 
       {/* Bezahlte Sitzungen bleiben, wie sie sind; sonst stimmt die Zahlung nicht mehr. */}

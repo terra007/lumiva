@@ -169,13 +169,23 @@ export default async function Einstellungen() {
           <p className="text-muted text-sm">
             Beim Kassieren bucht LUMIVA einen signierten Beleg in helloCash
             (Registrierkassenpflicht, § 131b BAO) und vermerkt die Zahlung. An helloCash gehen nur
-            Betrag, Datum und Nummer der Honorarnote, nie Namen oder Diagnosen. Das API-Token legst
-            du im helloCash-Backoffice unter Einstellungen → helloCash API an, mit den
-            Berechtigungen invoices:write, employees:read und tax_rates:read.
+            Betrag, Datum und Nummer der Honorarnote, nie Namen oder Diagnosen.
+          </p>
+          <p className="text-muted text-sm">
+            Bar bucht LUMIVA gleich. Bei <strong>Karte · Tap to Pay</strong> parkt LUMIVA den Beleg
+            in helloCash; du öffnest ihn in der helloCash-App unter „Geparkt“ und kassierst mit
+            Mollie Tap to Pay. LUMIVA erkennt den Beleg danach von selbst. Dafür in helloCash unter
+            „Mein Konto“ die Kartenzahlung mit Mollie aktivieren.
+          </p>
+          <p className="text-muted text-sm">
+            Das API-Token legst du im helloCash-Backoffice unter Einstellungen → helloCash API an,
+            mit den Berechtigungen invoices:write, invoices:read, parked_invoices:write,
+            parked_invoices:read, employees:read und tax_rates:read.
           </p>
           {kasse.testmodus && (
             <p className="rounded-lg bg-amber-100 px-3 py-2 text-amber-900 text-sm dark:bg-amber-950 dark:text-amber-200">
-              Testmodus: Belege werden als Test gebucht und zählen nicht als Umsatz.
+              Testmodus: Bar-Belege werden als Test gebucht und zählen nicht als Umsatz. Einen
+              geparkten Beleg bucht die helloCash-App so, wie die Kasse dort eingestellt ist.
             </p>
           )}
           <Formular aktion={kasseSpeichern} knopf="Speichern und prüfen">

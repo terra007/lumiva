@@ -99,6 +99,13 @@
       "when": 1797263366511,
       "tag": "0013_termin_orte",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1797610984482,
+      "tag": "0014_zahlung_geparkt",
+      "breakpoints": true
     }
   ]
 }

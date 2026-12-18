@@ -1,7 +1,9 @@
 /**
  * Zahlungen von Sitzungen und Honorarnoten. Kassiert wird über die Registrierkasse helloCash:
- * LUMIVA bucht einen signierten Beleg (Bar, Bankomat oder Kreditkarte) und vermerkt die Zahlung.
- * Das Kartenterminal bedient die Praxis selbst; helloCash kann es über die API nicht auslösen.
+ * - Bar: LUMIVA bucht gleich einen signierten Beleg und vermerkt die Zahlung.
+ * - Karte mit Tap to Pay: LUMIVA parkt den Beleg in helloCash. Die Praxis kassiert ihn in der
+ *   helloCash-App mit Mollie; LUMIVA erkennt danach den gebuchten Beleg und vermerkt die Zahlung.
+ *   Kartenzahlungen kann helloCash über die API nicht selbst auslösen.
  *
  * Ältere Zahlungen (art „terminal“ und „online“) kamen über SumUp und bleiben als Nachweis stehen.
  *
@@ -11,8 +13,14 @@
 import { type Datenbank, schema } from "@lumiva/db";
 import { entschluesseln } from "@lumiva/db/crypto";
 import { wienDatum } from "@lumiva/domain";
-import { and, eq, inArray, isNull } from "drizzle-orm";
-import { type Beleg, HellocashFehler, hellocashClient, type Zahlungsart } from "./hellocash";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import {
+  type Beleg,
+  HellocashFehler,
+  hellocashClient,
+  type KassierterBeleg,
+  type Zahlungsart,
+} from "./hellocash";
 
 type Praxis = { id: string; schluessel: Buffer };
 
@@ -324,6 +332,21 @@ export async function kassieren(opts: {
       );
     throw e;
   }
+  await alsBezahltVermerken(db, praxisId, zahlung.id, ziel, beleg);
+  return { zahlungId: zahlung.id, beleg };
+}
+
+/**
+ * Vermerkt eine Zahlung mit ihrem helloCash-Beleg als bezahlt. Steht die Sitzung auf einer
+ * Honorarnote oder ist es die Note selbst, wird diese bezahlt, sobald ihre Zahlungen sie decken.
+ */
+async function alsBezahltVermerken(
+  db: Datenbank,
+  praxisId: string,
+  zahlungId: string,
+  ziel: { honorarnoteId: string | null; terminId: string | null },
+  beleg: { id: number; nummer: string | null; link?: string | null; zahlungsart?: string },
+) {
   await db.transaction(async (tx) => {
     const txDb = tx as unknown as Datenbank;
     await tx
@@ -332,15 +355,152 @@ export async function kassieren(opts: {
         status: "bezahlt",
         belegId: beleg.id,
         belegNummer: beleg.nummer,
-        belegLink: beleg.link,
+        belegLink: beleg.link ?? null,
+        ...(beleg.zahlungsart ? { zahlungsart: beleg.zahlungsart } : {}),
         abgeschlossenAm: new Date(),
       })
-      .where(eq(schema.zahlungen.id, zahlung.id));
+      .where(eq(schema.zahlungen.id, zahlungId));
     const noteId =
-      ziel.honorarnoteId ?? (await noteMitTermin(txDb, praxisId, ziel.terminId))?.id ?? null;
+      ziel.honorarnoteId ??
+      (ziel.terminId ? (await noteMitTermin(txDb, praxisId, ziel.terminId))?.id : null) ??
+      null;
     if (noteId) await noteAusgleichen(txDb, praxisId, noteId);
   });
-  return { zahlungId: zahlung.id, beleg };
+}
+
+/** Kurze Referenz einer Zahlung auf dem geparkten Beleg, um den kassierten Beleg wiederzufinden. */
+export function parkReferenz(zahlungId: string): string {
+  return `LV-${zahlungId.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+}
+
+/** Offene, in helloCash geparkte Zahlungen je Ziel (Termin oder Honorarnote). */
+export async function geparkteZahlungen(
+  db: Datenbank,
+  praxisId: string,
+  ziel: { terminIds?: string[]; honorarnoteId?: string },
+) {
+  if (ziel.terminIds?.length === 0) return [];
+  return db
+    .select()
+    .from(schema.zahlungen)
+    .where(
+      and(
+        eq(schema.zahlungen.praxisId, praxisId),
+        eq(schema.zahlungen.status, "offen"),
+        isNotNull(schema.zahlungen.geparktId),
+        ziel.terminIds
+          ? inArray(schema.zahlungen.terminId, ziel.terminIds)
+          : eq(schema.zahlungen.honorarnoteId, ziel.honorarnoteId ?? ""),
+      ),
+    );
+}
+
+/**
+ * Parkt einen Beleg in helloCash, den die Praxis in der helloCash-App mit Tap to Pay kassiert.
+ * Name und Position tragen nur Datum bzw. Nummer der Note und eine Referenz, nie Namen.
+ */
+export async function parken(opts: {
+  db: Datenbank;
+  praxisId: string;
+  konto: HellocashKonto;
+  ziel: Ziel;
+  betragCent: number;
+  /** Name in der Liste „Geparkt“ der helloCash-App, z. B. „Sitzung 18.12. 20:00“. */
+  name: string;
+  bezeichnung: string;
+}): Promise<{ zahlungId: string; name: string }> {
+  const { db, praxisId, konto, ziel, betragCent } = opts;
+  const [zahlung] = await db
+    .insert(schema.zahlungen)
+    .values({ praxisId, ...ziel, art: "kasse", zahlungsart: "Karte", betragCent })
+    .returning({ id: schema.zahlungen.id });
+  if (!zahlung) throw new Error("Zahlung nicht angelegt");
+  const referenz = parkReferenz(zahlung.id);
+  const name = `${opts.name} · ${referenz}`;
+  try {
+    const geparktId = await hellocashClient(konto.token).parken({
+      name,
+      bezeichnung: `${opts.bezeichnung} · ${referenz}`,
+      betragCent,
+      steuersatz: konto.steuersatz,
+    });
+    await db.update(schema.zahlungen).set({ geparktId }).where(eq(schema.zahlungen.id, zahlung.id));
+  } catch (e) {
+    await db
+      .update(schema.zahlungen)
+      .set({ status: "fehlgeschlagen", abgeschlossenAm: new Date() })
+      .where(eq(schema.zahlungen.id, zahlung.id));
+    if (e instanceof HellocashFehler && e.status === 0)
+      throw new HellocashFehler(
+        "helloCash hat nicht geantwortet. Bitte in helloCash unter „Geparkt“ nachsehen, bevor du noch einmal parkst.",
+        0,
+      );
+    throw e;
+  }
+  return { zahlungId: zahlung.id, name };
+}
+
+export type ParkStand =
+  | { status: "offen" }
+  | { status: "bezahlt"; beleg: KassierterBeleg }
+  | { status: "verworfen" }
+  /** Nicht mehr geparkt, aber (noch) kein passender Beleg: offen lassen, nichts vermuten. */
+  | { status: "unklar" };
+
+/**
+ * Gleicht eine geparkte Zahlung mit helloCash ab: noch geparkt, in der App kassiert (dann als
+ * bezahlt vermerken) oder weder noch („unklar“). Ob er in helloCash verworfen wurde, lässt sich
+ * nicht sicher erkennen (der Beleg kann auch erst später in der Liste stehen); deshalb bleibt die
+ * Zahlung offen, bis jemand sie in LUMIVA zurückzieht. Sonst könnte doppelt kassiert werden.
+ */
+export async function geparktAbgleichen(
+  db: Datenbank,
+  konto: HellocashKonto,
+  zahlung: typeof schema.zahlungen.$inferSelect,
+): Promise<ParkStand> {
+  if (zahlung.status === "bezahlt" && zahlung.belegId)
+    return {
+      status: "bezahlt",
+      beleg: {
+        id: zahlung.belegId,
+        nummer: zahlung.belegNummer,
+        zahlungsart: zahlung.zahlungsart ?? "Karte",
+      },
+    };
+  if (zahlung.status !== "offen" || !zahlung.geparktId) return { status: "verworfen" };
+  const client = hellocashClient(konto.token);
+  if (await client.geparktOffen(zahlung.geparktId)) return { status: "offen" };
+  const beleg = await client.belegZuReferenz({
+    ab: wienDatum(zahlung.erstelltAm),
+    betragCent: zahlung.betragCent,
+    referenz: parkReferenz(zahlung.id),
+  });
+  if (!beleg) return { status: "unklar" };
+  await alsBezahltVermerken(db, zahlung.praxisId, zahlung.id, zahlung, beleg);
+  return { status: "bezahlt", beleg };
+}
+
+/**
+ * Zieht offene geparkte Belege zurück (in helloCash verwerfen, hier als nicht bezahlt vermerken),
+ * etwa bevor bar kassiert wird. Schon in der App kassiert: Fehler, nicht doppelt kassieren.
+ */
+export async function geparkteVerwerfen(
+  db: Datenbank,
+  konto: HellocashKonto,
+  zahlungen: (typeof schema.zahlungen.$inferSelect)[],
+): Promise<void> {
+  const client = hellocashClient(konto.token);
+  for (const z of zahlungen) {
+    // Schon in der App kassiert? Dann nicht ein zweites Mal kassieren.
+    const stand = await geparktAbgleichen(db, konto, z);
+    if (stand.status === "bezahlt")
+      throw new HellocashFehler("Die Zahlung wurde in helloCash bereits mit Karte kassiert.", 409);
+    if (stand.status === "offen" && z.geparktId) await client.parkVerwerfen(z.geparktId);
+    await db
+      .update(schema.zahlungen)
+      .set({ status: "fehlgeschlagen", abgeschlossenAm: new Date() })
+      .where(and(eq(schema.zahlungen.id, z.id), eq(schema.zahlungen.status, "offen")));
+  }
 }
 
 /**

@@ -1,101 +1,323 @@
 "use client";
-import { ZAHLUNGSART_TEXT, ZAHLUNGSARTEN } from "@lumiva/domain";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { euro } from "@/lib/format";
-import { type KassierErgebnis, type KassierZiel, kassieren } from "@/server/aktionen";
+import {
+  geparktStand,
+  type KassierErgebnis,
+  type KassierZiel,
+  kassieren,
+  type ParkErgebnis,
+  parken,
+  parkZurueckziehen,
+  terminErledigt,
+} from "@/server/aktionen";
+
+/** Seite der Kasse; auf dem Handy öffnet sie die helloCash-App, wenn sie installiert ist. */
+const HELLOCASH_URL = "https://myhellocash.com/";
+
+type Schritt =
+  | { art: "wahl"; hinweis?: string }
+  | { art: "geparkt"; zahlungId: string; name?: string; unklar?: boolean }
+  | { art: "bezahlt"; ergebnis: KassierErgebnis };
 
 /**
- * „Kassieren“: fragt die Zahlungsart, bucht den Beleg in der Registrierkasse helloCash und zeigt
- * den digitalen Beleg (QR-Code zum Abfotografieren, Link zum Weitergeben).
- * Die Karte zieht die Praxis wie gewohnt am eigenen Terminal durch.
+ * „Kassieren“ mit der Registrierkasse helloCash, in Web und App gleich aufgebaut:
+ * - Karte · Tap to Pay: LUMIVA parkt den Beleg in helloCash; in der helloCash-App unter „Geparkt“
+ *   öffnen und mit Mollie Tap to Pay kassieren. LUMIVA erkennt das und vermerkt die Zahlung.
+ * - Bar: Beleg wird gleich gebucht, mit digitalem Beleg (QR-Code, Link).
+ * - Später bezahlen (nur gleich nach „Erledigt“): Die Sitzung bleibt offen, z. B. für die Honorarnote.
  */
 export function Kassieren({
   ziel,
   betragCent,
   text,
+  geparkt = null,
 }: {
   ziel: KassierZiel;
   betragCent: number;
   /** Beschriftung, z. B. „Erledigt · kassieren 90,00 €“ gleich nach der Sitzung. */
   text?: string;
+  /** Liegt der Beleg schon geparkt in helloCash, geht das Fenster dort weiter. */
+  geparkt?: string | null;
+}) {
+  const [offen, setOffen] = useState(false);
+  return (
+    <>
+      <button type="button" className="knopf-zweit" onClick={() => setOffen(true)}>
+        {text ?? (geparkt ? "In helloCash offen" : `Kassieren ${euro(betragCent)}`)}
+      </button>
+      {offen && (
+        <KassierFenster
+          ziel={ziel}
+          betragCent={betragCent}
+          geparkt={geparkt}
+          schliessen={() => setOffen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * Knöpfe eines Termins in der Übersicht: „Erledigt“ und gleich danach die Frage, wie bezahlt wird;
+ * bei erledigten, offenen Sitzungen „Kassieren“. Ein Baustein für beides, damit das Fenster
+ * offen bleibt, wenn die Seite nach „Erledigt“ neu lädt.
+ */
+export function TerminBezahlen({
+  terminId,
+  status,
+  honorarCent,
+  kassierenCent,
+  geparkt,
+  kasse,
+}: {
+  terminId: string;
+  status: string;
+  honorarCent: number;
+  /** Was sich kassieren lässt; null, wenn bezahlt, abgerechnet oder ohne Honorar. */
+  kassierenCent: number | null;
+  geparkt: string | null;
+  /** Ob die Praxis helloCash eingerichtet hat. */
+  kasse: boolean;
 }) {
   const router = useRouter();
   const [offen, setOffen] = useState(false);
   const [laeuft, setLaeuft] = useState(false);
-  const [ergebnis, setErgebnis] = useState<KassierErgebnis | null>(null);
-
-  const schliessen = () => {
-    const gebucht = Boolean(ergebnis && !ergebnis.fehler);
-    setOffen(false);
-    setErgebnis(null);
-    if (gebucht) router.refresh();
-  };
+  const [fehler, setFehler] = useState<string>();
+  const betragCent = kassierenCent ?? honorarCent;
 
   return (
-    <>
-      <button type="button" className="knopf-zweit" onClick={() => setOffen(true)}>
-        {text ?? `Kassieren ${euro(betragCent)}`}
-      </button>
-      {offen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Kassieren"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+    <span className="inline-flex flex-col gap-1">
+      {status === "geplant" ? (
+        <button
+          type="button"
+          className="knopf-zweit"
+          disabled={laeuft}
+          onClick={async () => {
+            setLaeuft(true);
+            const e = await terminErledigt(terminId);
+            setLaeuft(false);
+            if (e?.fehler) return setFehler(e.fehler);
+            if (kasse && honorarCent > 0) setOffen(true);
+          }}
         >
-          <div className="karte flex w-full max-w-sm flex-col gap-4">
-            <div className="flex items-baseline justify-between">
-              <h2 className="karten-titel">Kassieren</h2>
-              <span className="font-semibold text-2xl tabular-nums">
-                {euro(ergebnis?.betragCent ?? betragCent)}
-              </span>
-            </div>
-            {ergebnis && !ergebnis.fehler ? (
-              <Beleg ergebnis={ergebnis} />
-            ) : (
-              <>
-                <p className="text-muted text-sm">
-                  Wie zahlt der Patient? Bei Karte zuerst am Terminal bezahlen lassen, dann hier die
-                  Karte wählen. LUMIVA bucht den Beleg in helloCash.
-                </p>
-                <div className="flex flex-col gap-2">
-                  {ZAHLUNGSARTEN.map((art) => (
-                    <button
-                      key={art}
-                      type="button"
-                      className="knopf"
-                      disabled={laeuft}
-                      onClick={async () => {
-                        setLaeuft(true);
-                        setErgebnis(await kassieren(ziel, art));
-                        setLaeuft(false);
-                      }}
-                    >
-                      {ZAHLUNGSART_TEXT[art]}
-                    </button>
-                  ))}
-                </div>
-                {laeuft && <p className="text-muted text-sm">Beleg wird gebucht …</p>}
-                {ergebnis?.fehler && (
-                  <p role="alert" className="text-red-700 text-sm dark:text-red-300">
-                    {ergebnis.fehler}
-                  </p>
-                )}
-              </>
-            )}
-            <button
-              type="button"
-              className="knopf-zweit self-end"
-              disabled={laeuft}
-              onClick={schliessen}
-            >
-              {ergebnis && !ergebnis.fehler ? "Fertig" : "Abbrechen"}
-            </button>
-          </div>
-        </div>
+          {laeuft ? "…" : "Erledigt"}
+        </button>
+      ) : (
+        kasse &&
+        kassierenCent !== null && (
+          <button type="button" className="knopf-zweit" onClick={() => setOffen(true)}>
+            {geparkt ? "In helloCash offen" : `Kassieren ${euro(kassierenCent)}`}
+          </button>
+        )
       )}
-    </>
+      {fehler && (
+        <span role="alert" className="text-red-700 text-xs dark:text-red-300">
+          {fehler}
+        </span>
+      )}
+      {offen && (
+        <KassierFenster
+          ziel={{ terminId }}
+          betragCent={betragCent}
+          geparkt={geparkt}
+          spaeter
+          schliessen={() => {
+            setOffen(false);
+            router.refresh();
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+function KassierFenster({
+  ziel,
+  betragCent,
+  geparkt,
+  spaeter = false,
+  schliessen,
+}: {
+  ziel: KassierZiel;
+  betragCent: number;
+  geparkt: string | null;
+  /** „Später bezahlen“ anbieten statt „Abbrechen“. */
+  spaeter?: boolean;
+  schliessen: () => void;
+}) {
+  const router = useRouter();
+  const [schritt, setSchritt] = useState<Schritt>(
+    geparkt ? { art: "geparkt", zahlungId: geparkt } : { art: "wahl" },
+  );
+  const [laeuft, setLaeuft] = useState(false);
+  const [fehler, setFehler] = useState<string>();
+  const bezahlt = schritt.art === "bezahlt";
+
+  // Solange der Beleg geparkt ist, alle paar Sekunden nachsehen, ob er in der App kassiert wurde.
+  const zahlungId = schritt.art === "geparkt" ? schritt.zahlungId : null;
+  useEffect(() => {
+    if (!zahlungId) return;
+    let aktiv = true;
+    const pruefen = async () => {
+      const stand = await geparktStand(zahlungId);
+      if (!aktiv) return;
+      if (stand.fehler) setFehler(stand.fehler);
+      else setFehler(undefined);
+      if (stand.status === "unklar")
+        setSchritt((s) => (s.art === "geparkt" ? { ...s, unklar: true } : s));
+      if (stand.status === "bezahlt")
+        setSchritt({
+          art: "bezahlt",
+          ergebnis: {
+            betragCent,
+            zahlungsart: stand.zahlungsart,
+            belegNummer: stand.belegNummer,
+          },
+        });
+      else if (stand.status === "verworfen")
+        setSchritt({ art: "wahl", hinweis: "Der Beleg wurde in helloCash verworfen." });
+    };
+    const takt = setInterval(pruefen, 4000);
+    pruefen();
+    return () => {
+      aktiv = false;
+      clearInterval(takt);
+    };
+  }, [zahlungId, betragCent]);
+
+  const fertig = () => {
+    schliessen();
+    if (bezahlt) router.refresh();
+  };
+
+  async function bar() {
+    setLaeuft(true);
+    setFehler(undefined);
+    const e = await kassieren(ziel, "Bar");
+    setLaeuft(false);
+    if (e.fehler) setFehler(e.fehler);
+    else setSchritt({ art: "bezahlt", ergebnis: e });
+  }
+
+  async function zurueckziehen(id: string) {
+    setLaeuft(true);
+    setFehler(undefined);
+    const e = await parkZurueckziehen(id);
+    setLaeuft(false);
+    if (e?.fehler) setFehler(e.fehler);
+    else setSchritt({ art: "wahl", hinweis: "Der Beleg wurde in helloCash zurückgezogen." });
+  }
+
+  async function karte() {
+    setLaeuft(true);
+    setFehler(undefined);
+    const e: ParkErgebnis = await parken(ziel);
+    setLaeuft(false);
+    if (e.fehler !== undefined) setFehler(e.fehler);
+    else setSchritt({ art: "geparkt", zahlungId: e.zahlungId, name: e.name });
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Kassieren"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+    >
+      <div className="karte flex w-full max-w-sm flex-col gap-4">
+        <div className="flex items-baseline justify-between">
+          <h2 className="karten-titel">{bezahlt ? "Bezahlt" : "Wie wird bezahlt?"}</h2>
+          <span className="font-semibold text-2xl tabular-nums">
+            {euro(bezahlt ? (schritt.ergebnis.betragCent ?? betragCent) : betragCent)}
+          </span>
+        </div>
+
+        {schritt.art === "bezahlt" && <Beleg ergebnis={schritt.ergebnis} />}
+
+        {schritt.art === "wahl" && (
+          <>
+            {schritt.hinweis && <p className="text-muted text-sm">{schritt.hinweis}</p>}
+            <div className="flex flex-col gap-2">
+              <button type="button" className="knopf" disabled={laeuft} onClick={karte}>
+                Karte · Tap to Pay
+              </button>
+              <button type="button" className="knopf" disabled={laeuft} onClick={bar}>
+                Bar
+              </button>
+              {spaeter && (
+                <button
+                  type="button"
+                  className="knopf-zweit"
+                  disabled={laeuft}
+                  onClick={schliessen}
+                >
+                  Später bezahlen
+                </button>
+              )}
+            </div>
+            {laeuft && <p className="text-muted text-sm">Einen Moment …</p>}
+          </>
+        )}
+
+        {schritt.art === "geparkt" && (
+          <>
+            <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm">
+              <li>
+                helloCash-App öffnen, unter <strong>Geparkt</strong>{" "}
+                {schritt.name ? <>„{schritt.name}“</> : "den Beleg"} wählen.
+              </li>
+              <li>Mit Karte (Tap to Pay) kassieren und das Handy hinhalten lassen.</li>
+            </ol>
+            <a
+              href={HELLOCASH_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="knopf justify-center"
+            >
+              helloCash öffnen
+            </a>
+            {schritt.unklar ? (
+              <p role="alert" className="text-amber-800 text-sm dark:text-amber-200">
+                Der Beleg ist in helloCash nicht mehr geparkt, aber auch nicht als kassiert zu
+                finden. Bitte in helloCash nachsehen. Wurde er verworfen, hier zurückziehen.
+              </p>
+            ) : (
+              <p className="flex items-center gap-2 text-muted text-sm" aria-live="polite">
+                <span className="size-2 animate-pulse rounded-full bg-akzent" aria-hidden />
+                Warte auf die Zahlung in helloCash …
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="knopf-zweit" disabled={laeuft} onClick={bar}>
+                Doch bar bezahlt
+              </button>
+              <button
+                type="button"
+                className="knopf-zweit"
+                disabled={laeuft}
+                onClick={() => zurueckziehen(schritt.zahlungId)}
+              >
+                Beleg zurückziehen
+              </button>
+            </div>
+          </>
+        )}
+
+        {fehler && (
+          <p role="alert" className="text-red-700 text-sm dark:text-red-300">
+            {fehler}
+          </p>
+        )}
+
+        {!(schritt.art === "wahl" && spaeter) && (
+          <button type="button" className="knopf-zweit self-end" disabled={laeuft} onClick={fertig}>
+            {bezahlt ? "Fertig" : schritt.art === "geparkt" ? "Später nachsehen" : "Abbrechen"}
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -134,16 +356,23 @@ export function KassierenKnopf({
   terminId,
   betragCent,
   abschliessen,
+  geparkt = null,
 }: {
   terminId: string;
   betragCent: number;
   abschliessen: boolean;
+  geparkt?: string | null;
 }) {
   return (
     <Kassieren
       ziel={{ terminId, abschliessen }}
       betragCent={betragCent}
-      text={`${abschliessen ? "Erledigt · kassieren" : "Kassieren"} ${euro(betragCent)}`}
+      geparkt={geparkt}
+      text={
+        geparkt
+          ? "In helloCash offen"
+          : `${abschliessen ? "Erledigt · kassieren" : "Kassieren"} ${euro(betragCent)}`
+      }
     />
   );
 }

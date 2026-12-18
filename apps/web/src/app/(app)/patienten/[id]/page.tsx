@@ -445,6 +445,7 @@ function TerminListe({
     sitzungsart: string;
     bezahltAm: string | null;
     kassieren: { betragCent: number; abschliessen: boolean } | null;
+    geparkt: string | null;
   }[];
   /** Registrierkasse eingerichtet: Sitzungen gleich danach kassieren. */
   kasse: boolean;
@@ -464,7 +465,9 @@ function TerminListe({
             </Link>
             <span className="flex-1 text-muted">{t.sitzungsart}</span>
             {t.bezahltAm && <BezahltAbzeichen />}
-            {kasse && t.kassieren && <KassierenKnopf terminId={t.id} {...t.kassieren} />}
+            {kasse && t.kassieren && (
+              <KassierenKnopf terminId={t.id} geparkt={t.geparkt} {...t.kassieren} />
+            )}
             <span className={`abzeichen ${TERMIN_STATUS[t.status]?.klasse}`}>
               {TERMIN_STATUS[t.status]?.text}
             </span>

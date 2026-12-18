@@ -511,7 +511,11 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                 {gewaehlt.bezahltAm && <BezahltAbzeichen am={formatDatum(gewaehlt.bezahltAm)} />}
               </div>
               {zahlung.kasse && gewaehlt.kassieren && (
-                <KassierenKnopf terminId={gewaehlt.id} {...gewaehlt.kassieren} />
+                <KassierenKnopf
+                  terminId={gewaehlt.id}
+                  geparkt={gewaehlt.geparkt}
+                  {...gewaehlt.kassieren}
+                />
               )}
               {/* Bezahlte Sitzungen bleiben, wie sie sind; sonst stimmt die Zahlung nicht mehr. */}
               {!gewaehlt.bezahltAm && (

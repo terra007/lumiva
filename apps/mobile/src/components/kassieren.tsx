@@ -1,5 +1,5 @@
 import type { Ausgaben, Eingaben } from "@lumiva/api";
-import { ZAHLUNGSART_TEXT, ZAHLUNGSARTEN } from "@lumiva/domain";
+import { ZAHLUNGSART_TEXT, type Zahlungsart } from "@lumiva/domain";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { useState } from "react";
@@ -13,18 +13,29 @@ import { useTRPC } from "@/lib/trpc";
 // Ziel wie in der API: eine Sitzung (ggf. vorher als erledigt vermerken) oder eine Honorarnote.
 type OhneArt<T> = T extends unknown ? Omit<T, "zahlungsart"> : never;
 type Ziel = OhneArt<Eingaben["zahlungen"]["kassieren"]>;
-type Beleg = Ausgaben["zahlungen"]["kassieren"];
+type Beleg = Pick<Ausgaben["zahlungen"]["kassieren"], "betragCent" | "belegNummer"> &
+  Partial<Pick<Ausgaben["zahlungen"]["kassieren"], "link" | "qr" | "test">> & {
+    zahlungsart: string;
+  };
+
+/** Seite der Kasse; öffnet die helloCash-App, wenn sie installiert ist. */
+const HELLOCASH_URL = "https://myhellocash.com/";
 
 /**
- * „Kassieren“: fragt die Zahlungsart, bucht den Beleg in der Registrierkasse helloCash und zeigt
- * den digitalen Beleg (QR-Code zum Abfotografieren, Link zum Weitergeben). Die Karte zieht die
- * Praxis wie gewohnt am eigenen Terminal durch. Ohne eingerichtete Kasse erscheint nichts.
- * Klappt an Ort und Stelle auf, damit es auch in einem Blatt (Modal) funktioniert.
+ * „Kassieren“ mit der Registrierkasse helloCash, wie in der Web-App:
+ * - Karte · Tap to Pay: LUMIVA parkt den Beleg in helloCash; in der helloCash-App unter „Geparkt“
+ *   öffnen und mit Mollie Tap to Pay kassieren. LUMIVA erkennt das und vermerkt die Zahlung.
+ * - Bar: Beleg wird gleich gebucht, mit digitalem Beleg (QR-Code, Link).
+ * - Später bezahlen (gleich nach „Erledigt“): Die Sitzung bleibt offen.
+ * Ohne eingerichtete Kasse erscheint nichts. Klappt an Ort und Stelle auf, damit es auch in
+ * einem Blatt (Modal) funktioniert.
  */
 export function Kassieren({
   ziel,
   betragCent,
   text,
+  geparkt = null,
+  geoeffnet = false,
 }: {
   ziel: Ziel;
   /**
@@ -34,67 +45,135 @@ export function Kassieren({
   betragCent: number | null;
   /** Beschriftung, z. B. „Erledigt · kassieren 90,00 €“ gleich nach der Sitzung. */
   text?: string;
+  /** Liegt der Beleg schon geparkt in helloCash, geht es dort weiter. */
+  geparkt?: string | null;
+  /** Gleich aufgeklappt (nach „Erledigt“), mit „Später bezahlen“. Gilt beim ersten Anzeigen. */
+  geoeffnet?: boolean;
 }) {
   const trpc = useTRPC();
   const qc = useQueryClient();
   // Ob eine Kasse eingerichtet ist, ändert sich nur in den Einstellungen der Web-App.
   const kasse = useQuery({ ...trpc.zahlungen.verfuegbar.queryOptions(), staleTime: 5 * 60_000 });
-  const [offen, setOffen] = useState(false);
-  const kassieren = useMutation(
-    trpc.zahlungen.kassieren.mutationOptions({
-      onSuccess: () => {
-        qc.invalidateQueries(trpc.termine.pathFilter());
-        qc.invalidateQueries(trpc.uebersicht.pathFilter());
-        // Sitzungszahl des Patienten ändert sich nur, wenn die Sitzung dabei erledigt wird.
-        if ("abschliessen" in ziel && ziel.abschliessen)
-          qc.invalidateQueries(trpc.patienten.pathFilter());
-        if ("honorarnoteId" in ziel) qc.invalidateQueries(trpc.honorarnoten.pathFilter());
-      },
+  const [offen, setOffen] = useState(geoeffnet);
+  const [parkId, setParkId] = useState<string | null>(null);
+  const neuLaden = () => {
+    qc.invalidateQueries(trpc.termine.pathFilter());
+    qc.invalidateQueries(trpc.uebersicht.pathFilter());
+    // Sitzungszahl des Patienten ändert sich nur, wenn die Sitzung dabei erledigt wird.
+    if ("abschliessen" in ziel && ziel.abschliessen)
+      qc.invalidateQueries(trpc.patienten.pathFilter());
+    if ("honorarnoteId" in ziel) qc.invalidateQueries(trpc.honorarnoten.pathFilter());
+  };
+  const kassieren = useMutation(trpc.zahlungen.kassieren.mutationOptions({ onSuccess: neuLaden }));
+  const parken = useMutation(
+    trpc.zahlungen.parken.mutationOptions({ onSuccess: (z) => setParkId(z.zahlungId) }),
+  );
+  const zurueckziehen = useMutation(
+    trpc.zahlungen.parkZurueckziehen.mutationOptions({
+      onSuccess: () => qc.invalidateQueries(trpc.zahlungen.geparkt.pathFilter()),
     }),
   );
+  const zahlungId = parkId ?? (offen ? geparkt : null);
+  // Solange der Beleg geparkt ist, alle paar Sekunden nachsehen, ob er in der App kassiert wurde.
+  const stand = useQuery({
+    ...trpc.zahlungen.geparkt.queryOptions({ zahlungId: zahlungId ?? "" }),
+    enabled: zahlungId !== null && !kassieren.data,
+    refetchInterval: (q) => (q.state.data?.status === "offen" ? 4000 : false),
+  });
+  const standDaten = stand.data;
   const schliessen = () => {
+    // Auch nach dem Kassieren in der helloCash-App: Listen zeigen dann „Bezahlt“.
+    neuLaden();
     setOffen(false);
+    setParkId(null);
     kassieren.reset();
+    parken.reset();
   };
 
   if (kassieren.data) return <BelegAnzeige beleg={kassieren.data} fertig={schliessen} />;
+  if (zahlungId && standDaten?.status === "bezahlt")
+    return <BelegAnzeige beleg={standDaten} fertig={schliessen} />;
   if (!kasse.data?.kasse || betragCent === null) return null;
   if (!offen)
     return (
       <Knopf
-        text={text ?? `Kassieren ${euro(betragCent)}`}
+        text={text ?? (geparkt ? "In helloCash offen" : `Kassieren ${euro(betragCent)}`)}
         art="zweit"
         onPress={() => setOffen(true)}
       />
+    );
+  const laeuft = kassieren.isPending || parken.isPending || zurueckziehen.isPending;
+  const fehler = kassieren.error ?? parken.error ?? zurueckziehen.error ?? stand.error;
+  const bar = () => kassieren.mutate({ ...ziel, zahlungsart: "Bar" });
+
+  if (zahlungId && standDaten?.status !== "verworfen")
+    return (
+      <Karte style={{ gap: Spacing.two }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <ThemedText type="smallBold">Karte · Tap to Pay</ThemedText>
+          <ThemedText type="smallBold" style={{ fontVariant: ["tabular-nums"] }}>
+            {euro(betragCent)}
+          </ThemedText>
+        </View>
+        <ThemedText type="small">
+          1. helloCash-App öffnen, unter „Geparkt“{" "}
+          {parken.data ? `„${parken.data.name}“` : "den Beleg"} wählen.
+        </ThemedText>
+        <ThemedText type="small">
+          2. Mit Karte (Tap to Pay) kassieren und das Handy hinhalten lassen.
+        </ThemedText>
+        <Knopf text="helloCash öffnen" onPress={() => Linking.openURL(HELLOCASH_URL)} />
+        {standDaten?.status === "unklar" ? (
+          <ThemedText type="small" themeColor="hinweis">
+            Der Beleg ist in helloCash nicht mehr geparkt, aber auch nicht als kassiert zu finden.
+            Bitte in helloCash nachsehen. Wurde er verworfen, hier zurückziehen.
+          </ThemedText>
+        ) : (
+          <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
+            Warte auf die Zahlung in helloCash …
+          </ThemedText>
+        )}
+        {fehler && <Fehler text={fehlerText(fehler)} />}
+        <Reihe>
+          <Knopf text="Doch bar bezahlt" art="zweit" deaktiviert={laeuft} onPress={bar} />
+          <Knopf
+            text="Beleg zurückziehen"
+            art="zweit"
+            deaktiviert={laeuft}
+            onPress={() => zurueckziehen.mutate({ zahlungId })}
+          />
+        </Reihe>
+        <Knopf text="Später nachsehen" art="zweit" onPress={schliessen} />
+      </Karte>
     );
 
   return (
     <Karte style={{ gap: Spacing.two }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <ThemedText type="smallBold">Kassieren</ThemedText>
+        <ThemedText type="smallBold">Wie wird bezahlt?</ThemedText>
         <ThemedText type="smallBold" style={{ fontVariant: ["tabular-nums"] }}>
           {euro(betragCent)}
         </ThemedText>
       </View>
-      <ThemedText type="small" themeColor="textSecondary">
-        Wie zahlt der Patient? Bei Karte zuerst am Terminal bezahlen lassen, dann hier die Karte
-        wählen. LUMIVA bucht den Beleg in helloCash.
-      </ThemedText>
-      {ZAHLUNGSARTEN.map((art) => (
-        <Knopf
-          key={art}
-          text={ZAHLUNGSART_TEXT[art]}
-          deaktiviert={kassieren.isPending}
-          onPress={() => kassieren.mutate({ ...ziel, zahlungsart: art })}
-        />
-      ))}
-      {kassieren.isPending && (
-        <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
-          Beleg wird gebucht …
+      {standDaten?.status === "verworfen" && (
+        <ThemedText type="small" themeColor="textSecondary">
+          Der Beleg wurde in helloCash verworfen.
         </ThemedText>
       )}
-      {kassieren.error && <Fehler text={fehlerText(kassieren.error)} />}
-      <Knopf text="Abbrechen" art="zweit" deaktiviert={kassieren.isPending} onPress={schliessen} />
+      <Knopf text="Karte · Tap to Pay" deaktiviert={laeuft} onPress={() => parken.mutate(ziel)} />
+      <Knopf text="Bar" deaktiviert={laeuft} onPress={bar} />
+      {laeuft && (
+        <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
+          Einen Moment …
+        </ThemedText>
+      )}
+      {fehler && <Fehler text={fehlerText(fehler)} />}
+      <Knopf
+        text={geoeffnet ? "Später bezahlen" : "Abbrechen"}
+        art="zweit"
+        deaktiviert={laeuft}
+        onPress={schliessen}
+      />
     </Karte>
   );
 }
@@ -104,7 +183,8 @@ function BelegAnzeige({ beleg, fertig }: { beleg: Beleg; fertig: () => void }) {
   return (
     <Karte style={{ gap: Spacing.two, alignItems: "center" }}>
       <ThemedText type="smallBold" style={{ textAlign: "center" }}>
-        Bezahlt {euro(beleg.betragCent)} ({ZAHLUNGSART_TEXT[beleg.zahlungsart]})
+        Bezahlt {euro(beleg.betragCent)} (
+        {ZAHLUNGSART_TEXT[beleg.zahlungsart as Zahlungsart] ?? beleg.zahlungsart})
         {beleg.belegNummer ? `, Beleg ${beleg.belegNummer}` : ""}
       </ThemedText>
       {beleg.test && (
@@ -150,18 +230,27 @@ function BelegAnzeige({ beleg, fertig }: { beleg: Beleg; fertig: () => void }) {
 export function KassierenKnopf({
   terminId,
   kassieren,
+  geparkt = null,
+  geoeffnet = false,
 }: {
   terminId: string;
   kassieren: { betragCent: number; abschliessen: boolean } | null;
+  geparkt?: string | null;
+  /** Gleich nach „Erledigt“ aufklappen, mit „Später bezahlen“. */
+  geoeffnet?: boolean;
 }) {
   return (
     <Kassieren
       ziel={{ terminId, abschliessen: kassieren?.abschliessen }}
       betragCent={kassieren?.betragCent ?? null}
+      geparkt={geparkt}
+      geoeffnet={geoeffnet}
       text={
-        kassieren
-          ? `${kassieren.abschliessen ? "Erledigt · kassieren" : "Kassieren"} ${euro(kassieren.betragCent)}`
-          : undefined
+        geparkt
+          ? "In helloCash offen"
+          : kassieren
+            ? `${kassieren.abschliessen ? "Erledigt · kassieren" : "Kassieren"} ${euro(kassieren.betragCent)}`
+            : undefined
       }
     />
   );

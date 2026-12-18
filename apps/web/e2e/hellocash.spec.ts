@@ -77,7 +77,7 @@ test("helloCash: Honorarnote bar kassieren, Beleg zeigen, mit der Note storniere
   expect(storno.at(-1)?.body).toMatchObject({ reason: `Storno Honorarnote ${nummer}` });
 });
 
-test("helloCash: Sitzung gleich danach mit Bankomatkarte kassieren", async ({ page }) => {
+test("helloCash: Sitzung gleich danach bar kassieren", async ({ page }) => {
   await neuePraxis(page);
   await kasseEinrichten(page);
   const patientId = await patientAnlegen(page);
@@ -88,8 +88,8 @@ test("helloCash: Sitzung gleich danach mit Bankomatkarte kassieren", async ({ pa
   const termine = page.locator("section", { has: page.getByRole("heading", { name: "Termine" }) });
   await termine.getByRole("button", { name: /^Kassieren € 90,00/ }).click();
   const fenster = page.getByRole("dialog", { name: "Kassieren" });
-  await fenster.getByRole("button", { name: "Bankomatkarte" }).click();
-  await expect(fenster.getByText(/Bezahlt \(Bankomat\)/)).toBeVisible();
+  await fenster.getByRole("button", { name: "Bar" }).click();
+  await expect(fenster.getByText(/Bezahlt \(Bar\)/)).toBeVisible();
   await fenster.getByRole("button", { name: "Fertig" }).click();
   await expect(termine.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
   await expect(termine.getByRole("button", { name: /^Kassieren/ })).toHaveCount(0);
@@ -99,4 +99,61 @@ test("helloCash: Sitzung gleich danach mit Bankomatkarte kassieren", async ({ pa
   await page.goto("/honorarnoten");
   const zeile = page.getByRole("row", { name: new RegExp(nummer) });
   await expect(zeile.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
+});
+
+test("helloCash: nach „Erledigt“ mit Tap to Pay kassieren oder später bezahlen", async ({
+  page,
+}) => {
+  await neuePraxis(page);
+  await kasseEinrichten(page);
+  await patientAnlegen(page, "Clara", "Moser");
+  await patientAnlegen(page, "Paul", "Huber");
+  // Zwei Sitzungen heute, damit sie in der Übersicht stehen.
+  const heute = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna" }).format(new Date());
+  for (const [uhrzeit, patient] of [
+    ["00:00", "Moser, Clara"],
+    ["01:00", "Huber, Paul"],
+  ]) {
+    await page.goto(`/kalender?am=${heute}&datum=${heute}&uhrzeit=${uhrzeit}`);
+    const formular = page.locator("#neuer-termin");
+    await formular.getByLabel("Patient").selectOption({ label: patient });
+    await formular.getByRole("button", { name: "Termin anlegen" }).click();
+    const name = patient.split(", ").reverse().join(" ");
+    await expect(page.getByRole("link", { name: new RegExp(`${uhrzeit} ${name}`) })).toBeVisible();
+  }
+
+  await page.goto("/");
+  const clara = page.getByRole("listitem").filter({ hasText: "Clara Moser" });
+  await clara.getByRole("button", { name: "Erledigt" }).click();
+  const fenster = page.getByRole("dialog", { name: "Kassieren" });
+  await expect(fenster.getByRole("heading", { name: "Wie wird bezahlt?" })).toBeVisible();
+  await fenster.getByRole("button", { name: "Karte · Tap to Pay" }).click();
+  await expect(fenster.getByText(/unter Geparkt „Sitzung \d\d\.\d\d\. 00:00 · LV-/)).toBeVisible();
+  await expect(fenster.getByRole("link", { name: "helloCash öffnen" })).toBeVisible();
+  await expect(fenster.getByText("Warte auf die Zahlung in helloCash …")).toBeVisible();
+
+  // In der helloCash-App mit Tap to Pay kassiert: LUMIVA merkt es von selbst.
+  await fetch(`${HELLOCASH}/_app-kassieren`, { method: "POST" });
+  await expect(fenster.getByText(/Bezahlt \(Mollie Tap to Pay\), Beleg T-\d+/)).toBeVisible({
+    timeout: 15_000,
+  });
+  await fenster.getByRole("button", { name: "Fertig" }).click();
+  await expect(clara.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
+  await expect(clara.getByRole("button", { name: /Kassieren|Erledigt/ })).toHaveCount(0);
+
+  const park = (await anfragenAnHellocash()).filter((a) => a.pfad === "/parked-invoices").at(-1);
+  expect(park?.body).toMatchObject({
+    items: [{ quantity: 1, price: 90, tax_rate: 0 }],
+  });
+  expect(JSON.stringify(await anfragenAnHellocash())).not.toMatch(/Clara|Moser|Paul|Huber/);
+
+  // Später bezahlen: Die Sitzung ist erledigt und bleibt zum Kassieren offen.
+  const paul = page.getByRole("listitem").filter({ hasText: "Paul Huber" });
+  await paul.getByRole("button", { name: "Erledigt" }).click();
+  await fenster.getByRole("button", { name: "Später bezahlen" }).click();
+  await expect(fenster).toHaveCount(0);
+  await expect(paul.getByRole("button", { name: "Kassieren € 90,00" })).toBeVisible();
+  await paul.getByRole("button", { name: "Kassieren € 90,00" }).click();
+  await fenster.getByRole("button", { name: "Bar" }).click();
+  await expect(fenster.getByText(/Bezahlt \(Bar\)/)).toBeVisible();
 });

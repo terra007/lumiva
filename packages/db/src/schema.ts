@@ -324,6 +324,11 @@ export const zahlungen = pgTable(
     belegId: integer(),
     belegNummer: text(),
     belegLink: text(),
+    /**
+     * Karte mit Tap to Pay: In helloCash geparkter Beleg (parked invoice), den die Praxis in der
+     * helloCash-App mit Mollie kassiert. Solange er offen ist, steht die Zahlung auf „offen“.
+     */
+    geparktId: integer(),
     /** Nur alte SumUp-Zahlungen: Transaktion bzw. Checkout bei SumUp. */
     anbieterId: text(),
     zahlseiteUrl: text(),
