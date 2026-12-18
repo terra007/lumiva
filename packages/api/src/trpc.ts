@@ -28,6 +28,11 @@ export type Kontext = {
   praxis: PraxisZugang | null;
   /** Hauptschlüssel des Servers, nur zum Anlegen neuer Praxen. */
   hauptschluessel: Buffer;
+  /**
+   * Weitere Praxen anlegen erlaubt (LUMIVA_REGISTRIERUNG_OFFEN, nur für Tests). Sonst lässt sich
+   * eine Praxis nur bei der Ersteinrichtung anlegen, solange es auf dem Server noch keine gibt.
+   */
+  weiterePraxen?: boolean;
 };
 
 const t = initTRPC.context<Kontext>().create({

@@ -20,7 +20,13 @@ async function kontextFuer(benutzer: Kontext["benutzer"]): Promise<Kontext> {
       getSession: async () => (benutzer ? { user: { ...benutzer, twoFactorEnabled: true } } : null),
     },
   } as unknown as Parameters<typeof kontextErstellen>[0]["auth"];
-  return kontextErstellen({ db, auth: authAttrappe, headers: new Headers(), hauptschluessel });
+  return kontextErstellen({
+    db,
+    auth: authAttrappe,
+    headers: new Headers(),
+    hauptschluessel,
+    weiterePraxen: true,
+  });
 }
 
 beforeAll(async () => {
@@ -41,7 +47,13 @@ describe("LUMIVA-API", () => {
       api: { getSession: async () => ({ user: { ...ohne, twoFactorEnabled: false } }) },
     } as unknown as Parameters<typeof kontextErstellen>[0]["auth"];
     const api = createCaller(
-      await kontextErstellen({ db, auth, headers: new Headers(), hauptschluessel }),
+      await kontextErstellen({
+        db,
+        auth,
+        headers: new Headers(),
+        hauptschluessel,
+        weiterePraxen: true,
+      }),
     );
     expect((await api.praxis.ich()).benutzer).toMatchObject({ id: "ohne2fa", zweiFaktor: false });
     await expect(
