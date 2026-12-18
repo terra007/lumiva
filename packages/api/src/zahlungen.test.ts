@@ -455,6 +455,14 @@ describe("Kassieren nach der Sitzung", () => {
       bis: new Date("2026-12-02T00:00:00Z"),
     });
     expect(mitPark?.geparkt).toBe(geparkt.zahlungId);
+    // Solange der Beleg geparkt ist, bleibt die Sitzung, wie sie ist.
+    await expect(api.termine.status({ id: a.id, status: "abgesagt" })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("Geparkt"),
+    });
+    await expect(
+      api.honorarnoten.ausstellen({ patientId: patient?.id ?? "", terminIds: [a.id] }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(await api.zahlungen.geparkt({ zahlungId: geparkt.zahlungId })).toEqual({
       status: "offen",
       betragCent: 9000,
@@ -488,11 +496,19 @@ describe("Kassieren nach der Sitzung", () => {
       status: "verworfen",
     });
 
-    // In helloCash verworfen: Die Sitzung ist wieder offen und lässt sich neu parken.
+    // In helloCash verworfen: Das lässt sich nicht sicher erkennen, also nichts vermuten.
+    // Erst „Beleg zurückziehen“ macht die Sitzung wieder offen.
     const c = await sitzung("2026-12-03");
     await api.termine.status({ id: c.id, status: "erledigt" });
     const dritter = await api.zahlungen.parken({ terminId: c.id });
     hellocash.geparkt.clear();
+    expect(await api.zahlungen.geparkt({ zahlungId: dritter.zahlungId })).toMatchObject({
+      status: "unklar",
+    });
+    await expect(api.zahlungen.parken({ terminId: c.id })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    await api.zahlungen.parkZurueckziehen({ zahlungId: dritter.zahlungId });
     expect(await api.zahlungen.geparkt({ zahlungId: dritter.zahlungId })).toMatchObject({
       status: "verworfen",
     });

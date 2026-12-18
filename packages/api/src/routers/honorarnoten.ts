@@ -16,6 +16,7 @@ import { inPraxis, router, therapeutisch } from "../trpc";
 import { dec, decOpt, enc, kontaktLesen, patientName, protokollieren } from "../werkzeuge";
 import {
   bezahlteSitzungen,
+  geparkteZahlungen,
   noteAusgleichen,
   notenBelegeStornieren,
   notenZahlungen,
@@ -179,6 +180,13 @@ export const honorarnotenRouter = router({
           message: "Ein Termin ist nicht (mehr) abrechenbar.",
         });
       }
+      // Sonst könnte eine Sitzung über die Note und den geparkten Beleg doppelt bezahlt werden.
+      if ((await geparkteZahlungen(ctx.db, ctx.praxis.id, { terminIds: input.terminIds })).length)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Dafür liegt ein Beleg in helloCash unter „Geparkt“. Bitte erst dort kassieren oder in LUMIVA zurückziehen.",
+        });
       const [[praxis], [therapeut], diagnoseIcd10] = await Promise.all([
         ctx.db.select().from(schema.praxen).where(eq(schema.praxen.id, ctx.praxis.id)),
         ctx.db
@@ -310,6 +318,12 @@ export const honorarnotenRouter = router({
   stornieren: therapeutisch.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
     const { note } = await noteLaden(ctx, input.id);
     if (note.storniertAm) return;
+    if ((await geparkteZahlungen(ctx.db, ctx.praxis.id, { honorarnoteId: note.id })).length)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Dafür liegt ein Beleg in helloCash unter „Geparkt“. Bitte erst dort kassieren oder in LUMIVA zurückziehen.",
+      });
     // Kassenbelege der Note in helloCash mit stornieren (Korrektur nur per Storno, § 132a BAO
     // und RKSV). Scheitert das, bleibt die Note unverändert.
     const belege = await notenBelegeStornieren({

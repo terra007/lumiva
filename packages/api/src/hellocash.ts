@@ -224,11 +224,22 @@ export function hellocashClient(token: string, abruf: Abruf = fetch) {
       betragCent: number;
       referenz: string;
     }): Promise<KassierterBeleg | null> {
-      const liste = await anfrage<{ data: { id: number; gross_total: number }[] }>(
-        "GET",
-        `/invoices?status=completed&from=${s.ab}&limit=100`,
-      );
-      for (const kandidat of liste.data) {
+      // Live- und Testbelege (die App bucht so, wie die Kasse eingestellt ist), bis zu 1000 je Art.
+      const kandidaten: { id: number; gross_total: number }[] = [];
+      for (const mode of ["default", "test"]) {
+        for (let offset = 0; offset < 1000; offset += 250) {
+          const seite = await anfrage<{
+            data: { id: number; gross_total: number }[];
+            pagination?: { has_more?: boolean };
+          }>(
+            "GET",
+            `/invoices?status=completed&mode=${mode}&from=${s.ab}&limit=250&offset=${offset}`,
+          );
+          kandidaten.push(...seite.data);
+          if (!seite.pagination?.has_more) break;
+        }
+      }
+      for (const kandidat of kandidaten) {
         if (euroZuCent(kandidat.gross_total) !== s.betragCent) continue;
         const { data } = await anfrage<{
           data: {

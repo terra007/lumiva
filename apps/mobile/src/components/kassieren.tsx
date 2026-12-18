@@ -68,6 +68,11 @@ export function Kassieren({
   const parken = useMutation(
     trpc.zahlungen.parken.mutationOptions({ onSuccess: (z) => setParkId(z.zahlungId) }),
   );
+  const zurueckziehen = useMutation(
+    trpc.zahlungen.parkZurueckziehen.mutationOptions({
+      onSuccess: () => qc.invalidateQueries(trpc.zahlungen.geparkt.pathFilter()),
+    }),
+  );
   const zahlungId = parkId ?? (offen ? geparkt : null);
   // Solange der Beleg geparkt ist, alle paar Sekunden nachsehen, ob er in der App kassiert wurde.
   const stand = useQuery({
@@ -97,8 +102,8 @@ export function Kassieren({
         onPress={() => setOffen(true)}
       />
     );
-  const laeuft = kassieren.isPending || parken.isPending;
-  const fehler = kassieren.error ?? parken.error ?? stand.error;
+  const laeuft = kassieren.isPending || parken.isPending || zurueckziehen.isPending;
+  const fehler = kassieren.error ?? parken.error ?? zurueckziehen.error ?? stand.error;
   const bar = () => kassieren.mutate({ ...ziel, zahlungsart: "Bar" });
 
   if (zahlungId && standDaten?.status !== "verworfen")
@@ -118,14 +123,27 @@ export function Kassieren({
           2. Mit Karte (Tap to Pay) kassieren und das Handy hinhalten lassen.
         </ThemedText>
         <Knopf text="helloCash öffnen" onPress={() => Linking.openURL(HELLOCASH_URL)} />
-        <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
-          Warte auf die Zahlung in helloCash …
-        </ThemedText>
+        {standDaten?.status === "unklar" ? (
+          <ThemedText type="small" themeColor="hinweis">
+            Der Beleg ist in helloCash nicht mehr geparkt, aber auch nicht als kassiert zu finden.
+            Bitte in helloCash nachsehen. Wurde er verworfen, hier zurückziehen.
+          </ThemedText>
+        ) : (
+          <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
+            Warte auf die Zahlung in helloCash …
+          </ThemedText>
+        )}
         {fehler && <Fehler text={fehlerText(fehler)} />}
         <Reihe>
           <Knopf text="Doch bar bezahlt" art="zweit" deaktiviert={laeuft} onPress={bar} />
-          <Knopf text="Später nachsehen" art="zweit" onPress={schliessen} />
+          <Knopf
+            text="Beleg zurückziehen"
+            art="zweit"
+            deaktiviert={laeuft}
+            onPress={() => zurueckziehen.mutate({ zahlungId })}
+          />
         </Reihe>
+        <Knopf text="Später nachsehen" art="zweit" onPress={schliessen} />
       </Karte>
     );
 

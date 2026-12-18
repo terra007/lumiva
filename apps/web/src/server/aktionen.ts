@@ -380,7 +380,7 @@ export async function parken(ziel: KassierZiel): Promise<ParkErgebnis> {
 }
 
 export type ParkStand =
-  | { status: "offen" | "verworfen"; fehler?: undefined }
+  | { status: "offen" | "verworfen" | "unklar"; fehler?: undefined }
   | { status: "bezahlt"; zahlungsart: string; belegNummer: string | null; fehler?: undefined }
   | { status?: undefined; fehler: string };
 
@@ -395,6 +395,11 @@ export async function geparktStand(zahlungId: string): Promise<ParkStand> {
     unstable_rethrow(e);
     return { fehler: fehlertext(e) ?? "helloCash ist gerade nicht erreichbar." };
   }
+}
+
+/** Geparkten Beleg zurückziehen: in helloCash verwerfen, die Sitzung ist wieder offen. */
+export async function parkZurueckziehen(zahlungId: string): Promise<Ergebnis> {
+  return ausfuehren(async () => (await api()).zahlungen.parkZurueckziehen({ zahlungId }));
 }
 
 /** „Erledigt“ ohne Formular, für den Ablauf „Erledigt → wie wird bezahlt?“. */

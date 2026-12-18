@@ -443,11 +443,15 @@ export async function parken(opts: {
 export type ParkStand =
   | { status: "offen" }
   | { status: "bezahlt"; beleg: KassierterBeleg }
-  | { status: "verworfen" };
+  | { status: "verworfen" }
+  /** Nicht mehr geparkt, aber (noch) kein passender Beleg: offen lassen, nichts vermuten. */
+  | { status: "unklar" };
 
 /**
  * Gleicht eine geparkte Zahlung mit helloCash ab: noch geparkt, in der App kassiert (dann als
- * bezahlt vermerken) oder dort verworfen (dann gilt sie als nicht bezahlt).
+ * bezahlt vermerken) oder weder noch („unklar“). Ob er in helloCash verworfen wurde, lässt sich
+ * nicht sicher erkennen (der Beleg kann auch erst später in der Liste stehen); deshalb bleibt die
+ * Zahlung offen, bis jemand sie in LUMIVA zurückzieht. Sonst könnte doppelt kassiert werden.
  */
 export async function geparktAbgleichen(
   db: Datenbank,
@@ -471,18 +475,15 @@ export async function geparktAbgleichen(
     betragCent: zahlung.betragCent,
     referenz: parkReferenz(zahlung.id),
   });
-  if (!beleg) {
-    await db
-      .update(schema.zahlungen)
-      .set({ status: "fehlgeschlagen", abgeschlossenAm: new Date() })
-      .where(and(eq(schema.zahlungen.id, zahlung.id), eq(schema.zahlungen.status, "offen")));
-    return { status: "verworfen" };
-  }
+  if (!beleg) return { status: "unklar" };
   await alsBezahltVermerken(db, zahlung.praxisId, zahlung.id, zahlung, beleg);
   return { status: "bezahlt", beleg };
 }
 
-/** Verwirft offene geparkte Belege eines Ziels, bevor anders (bar) kassiert wird. */
+/**
+ * Zieht offene geparkte Belege zurück (in helloCash verwerfen, hier als nicht bezahlt vermerken),
+ * etwa bevor bar kassiert wird. Schon in der App kassiert: Fehler, nicht doppelt kassieren.
+ */
 export async function geparkteVerwerfen(
   db: Datenbank,
   konto: HellocashKonto,

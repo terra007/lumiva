@@ -9,6 +9,7 @@ import {
   kassieren,
   type ParkErgebnis,
   parken,
+  parkZurueckziehen,
   terminErledigt,
 } from "@/server/aktionen";
 
@@ -17,7 +18,7 @@ const HELLOCASH_URL = "https://myhellocash.com/";
 
 type Schritt =
   | { art: "wahl"; hinweis?: string }
-  | { art: "geparkt"; zahlungId: string; name?: string }
+  | { art: "geparkt"; zahlungId: string; name?: string; unklar?: boolean }
   | { art: "bezahlt"; ergebnis: KassierErgebnis };
 
 /**
@@ -162,6 +163,10 @@ function KassierFenster({
     const pruefen = async () => {
       const stand = await geparktStand(zahlungId);
       if (!aktiv) return;
+      if (stand.fehler) setFehler(stand.fehler);
+      else setFehler(undefined);
+      if (stand.status === "unklar")
+        setSchritt((s) => (s.art === "geparkt" ? { ...s, unklar: true } : s));
       if (stand.status === "bezahlt")
         setSchritt({
           art: "bezahlt",
@@ -194,6 +199,15 @@ function KassierFenster({
     setLaeuft(false);
     if (e.fehler) setFehler(e.fehler);
     else setSchritt({ art: "bezahlt", ergebnis: e });
+  }
+
+  async function zurueckziehen(id: string) {
+    setLaeuft(true);
+    setFehler(undefined);
+    const e = await parkZurueckziehen(id);
+    setLaeuft(false);
+    if (e?.fehler) setFehler(e.fehler);
+    else setSchritt({ art: "wahl", hinweis: "Der Beleg wurde in helloCash zurückgezogen." });
   }
 
   async function karte() {
@@ -264,13 +278,30 @@ function KassierFenster({
             >
               helloCash öffnen
             </a>
-            <p className="flex items-center gap-2 text-muted text-sm" aria-live="polite">
-              <span className="size-2 animate-pulse rounded-full bg-akzent" aria-hidden />
-              Warte auf die Zahlung in helloCash …
-            </p>
-            <button type="button" className="knopf-zweit" disabled={laeuft} onClick={bar}>
-              Doch bar bezahlt
-            </button>
+            {schritt.unklar ? (
+              <p role="alert" className="text-amber-800 text-sm dark:text-amber-200">
+                Der Beleg ist in helloCash nicht mehr geparkt, aber auch nicht als kassiert zu
+                finden. Bitte in helloCash nachsehen. Wurde er verworfen, hier zurückziehen.
+              </p>
+            ) : (
+              <p className="flex items-center gap-2 text-muted text-sm" aria-live="polite">
+                <span className="size-2 animate-pulse rounded-full bg-akzent" aria-hidden />
+                Warte auf die Zahlung in helloCash …
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="knopf-zweit" disabled={laeuft} onClick={bar}>
+                Doch bar bezahlt
+              </button>
+              <button
+                type="button"
+                className="knopf-zweit"
+                disabled={laeuft}
+                onClick={() => zurueckziehen(schritt.zahlungId)}
+              >
+                Beleg zurückziehen
+              </button>
+            </div>
           </>
         )}
 

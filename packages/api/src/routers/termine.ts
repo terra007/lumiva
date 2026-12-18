@@ -243,6 +243,13 @@ export const termineRouter = router({
           message: "Die Sitzung ist schon bezahlt.",
         });
       }
+      // Liegt der Beleg für Tap to Pay in helloCash, könnte er noch kassiert werden.
+      if ((await geparkteZahlungen(ctx.db, ctx.praxis.id, { terminIds: [termin.id] })).length > 0)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Dafür liegt ein Beleg in helloCash unter „Geparkt“. Bitte erst dort kassieren oder in LUMIVA zurückziehen.",
+        });
       await ctx.db
         .update(schema.termine)
         .set({

@@ -151,6 +151,35 @@ function geparkteFuer(ctx: Ctx & PraxisCtx, ziel: Ziel) {
   );
 }
 
+const UNKLAR =
+  "Der geparkte Beleg ist in helloCash nicht mehr offen, aber auch nicht als kassiert zu finden. Bitte in helloCash nachsehen; wurde er verworfen, hier „Beleg zurückziehen“.";
+
+/** Geparkte Zahlung, deren Patient die Person sehen darf (wie bei Sitzung und Note). */
+async function geparkteZahlung(ctx: Ctx & PraxisCtx, zahlungId: string) {
+  const [zahlung] = await ctx.db
+    .select()
+    .from(schema.zahlungen)
+    .where(and(eq(schema.zahlungen.praxisId, ctx.praxis.id), eq(schema.zahlungen.id, zahlungId)));
+  const sichtbar = !zahlung?.geparktId
+    ? []
+    : zahlung.terminId
+      ? await ctx.db
+          .select({ id: schema.termine.id })
+          .from(schema.termine)
+          .innerJoin(schema.patienten, eq(schema.patienten.id, schema.termine.patientId))
+          .where(and(patientenFilter(ctx), eq(schema.termine.id, zahlung.terminId)))
+      : await ctx.db
+          .select({ id: schema.honorarnoten.id })
+          .from(schema.honorarnoten)
+          .innerJoin(schema.patienten, eq(schema.patienten.id, schema.honorarnoten.patientId))
+          .where(
+            and(patientenFilter(ctx), eq(schema.honorarnoten.id, zahlung.honorarnoteId ?? "")),
+          );
+  if (!zahlung || sichtbar.length === 0)
+    throw new TRPCError({ code: "NOT_FOUND", message: "Zahlung nicht gefunden." });
+  return zahlung;
+}
+
 const zielEingabe = z.union([
   z.object({ terminId: z.uuid(), abschliessen: z.boolean().default(false) }),
   z.object({ honorarnoteId: z.uuid() }),
@@ -319,8 +348,26 @@ export const zahlungenRouter = router({
   parken: inPraxis.input(zielEingabe).mutation(async ({ ctx, input }) => {
     const konto = await kontoPflicht(ctx);
     const z = await kassierZiel(ctx, input);
+    // Doppelklick oder zwei Geräte: Wird gerade geparkt, nicht noch einmal.
+    const [laeuft] = await ctx.db
+      .select({ id: schema.zahlungen.id })
+      .from(schema.zahlungen)
+      .where(
+        and(
+          eq(schema.zahlungen.praxisId, ctx.praxis.id),
+          z.ziel.terminId
+            ? eq(schema.zahlungen.terminId, z.ziel.terminId)
+            : eq(schema.zahlungen.honorarnoteId, z.ziel.honorarnoteId ?? ""),
+          eq(schema.zahlungen.status, "offen"),
+          isNull(schema.zahlungen.geparktId),
+          gt(schema.zahlungen.erstelltAm, new Date(Date.now() - 60_000)),
+        ),
+      );
+    if (laeuft)
+      throw new TRPCError({ code: "CONFLICT", message: "Wird gerade kassiert, einen Moment." });
     for (const bisher of await geparkteFuer(ctx, z.ziel)) {
       const stand = await geparktAbgleichen(ctx.db, konto, bisher).catch(alsTrpcFehler);
+      if (stand.status === "unklar") throw new TRPCError({ code: "CONFLICT", message: UNKLAR });
       if (stand.status === "offen")
         return {
           zahlungId: bisher.id,
@@ -352,14 +399,7 @@ export const zahlungenRouter = router({
   /** Stand einer geparkten Zahlung; kassiert die Praxis sie in der helloCash-App, wird sie bezahlt. */
   geparkt: inPraxis.input(z.object({ zahlungId: z.uuid() })).query(async ({ ctx, input }) => {
     const konto = await kontoPflicht(ctx);
-    const [zahlung] = await ctx.db
-      .select()
-      .from(schema.zahlungen)
-      .where(
-        and(eq(schema.zahlungen.praxisId, ctx.praxis.id), eq(schema.zahlungen.id, input.zahlungId)),
-      );
-    if (!zahlung?.geparktId)
-      throw new TRPCError({ code: "NOT_FOUND", message: "Zahlung nicht gefunden." });
+    const zahlung = await geparkteZahlung(ctx, input.zahlungId);
     const vorher = zahlung.status;
     const stand = await geparktAbgleichen(ctx.db, konto, zahlung).catch(alsTrpcFehler);
     if (vorher === "offen" && stand.status === "bezahlt")
@@ -383,4 +423,23 @@ export const zahlungenRouter = router({
         }
       : { status: stand.status, betragCent: zahlung.betragCent };
   }),
+
+  /**
+   * Zieht einen geparkten Beleg zurück: in helloCash verwerfen, hier nicht bezahlt. Danach lässt
+   * sich die Sitzung wieder ändern, abrechnen oder neu kassieren.
+   */
+  parkZurueckziehen: inPraxis
+    .input(z.object({ zahlungId: z.uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const konto = await kontoPflicht(ctx);
+      const zahlung = await geparkteZahlung(ctx, input.zahlungId);
+      await geparkteVerwerfen(ctx.db, konto, [zahlung]).catch(alsTrpcFehler);
+      await protokollieren(
+        ctx,
+        "park_zurueckgezogen",
+        zahlung.terminId ? "termin" : "honorarnote",
+        zahlung.terminId ?? zahlung.honorarnoteId,
+        { zahlung: zahlung.id },
+      );
+    }),
 });
