@@ -3,6 +3,8 @@ import { Seitenkopf } from "@/components/seitenkopf";
 import {
   kasseSpeichern,
   kasseTrennen,
+  mollieSpeichern,
+  mollieTrennen,
   orteSpeichern,
   praxisSpeichern,
   sitzungsartSpeichern,
@@ -17,7 +19,9 @@ export default async function Einstellungen() {
     lumiva.praxis.sitzungsarten(),
   ]);
   const inhaber = e.rolle === "inhaber";
-  const kasse = inhaber ? await lumiva.zahlungen.einstellungen() : null;
+  const [kasse, mollie] = inhaber
+    ? await Promise.all([lumiva.zahlungen.einstellungen(), lumiva.zahlungen.mollieEinstellungen()])
+    : [null, null];
   return (
     <div className="flex max-w-3xl flex-col gap-6">
       <Seitenkopf
@@ -172,10 +176,9 @@ export default async function Einstellungen() {
             Betrag, Datum und Nummer der Honorarnote, nie Namen oder Diagnosen.
           </p>
           <p className="text-muted text-sm">
-            Bar bucht LUMIVA gleich. Bei <strong>Karte · Tap to Pay</strong> parkt LUMIVA den Beleg
-            in helloCash; du öffnest ihn in der helloCash-App unter „Geparkt“ und kassierst mit
-            Mollie Tap to Pay. LUMIVA erkennt den Beleg danach von selbst. Dafür in helloCash unter
-            „Mein Konto“ die Kartenzahlung mit Mollie aktivieren.
+            Bar bucht LUMIVA gleich. Für <strong>Karte · Tap to Pay</strong> unten Mollie verbinden:
+            Dann erscheint die Zahlung sofort in der Mollie-App am Handy. Ohne Mollie parkt LUMIVA
+            den Beleg in helloCash, und du kassierst ihn in der helloCash-App unter „Geparkt“.
           </p>
           <p className="text-muted text-sm">
             Das API-Token legst du im helloCash-Backoffice unter Einstellungen → helloCash API an,
@@ -239,6 +242,68 @@ export default async function Einstellungen() {
                 text="helloCash trennen"
                 klasse="knopf-gefahr"
                 bestaetigen="helloCash trennen? Das Token wird aus LUMIVA entfernt. Gebuchte Belege bleiben in helloCash."
+              />
+            </div>
+          )}
+        </section>
+      )}
+      {kasse?.eingerichtet && mollie && (
+        <section className="karte flex flex-col gap-4">
+          <h2 className="karten-titel">Tap to Pay mit Mollie</h2>
+          <p className="text-muted text-sm">
+            Bei „Karte · Tap to Pay“ schickt LUMIVA den Betrag direkt an die Mollie-App am Handy;
+            dort hält der Patient die Karte oder das Handy hin. Ist bezahlt, bucht LUMIVA den Beleg
+            in helloCash. An Mollie gehen nur Betrag, Datum bzw. Nummer der Honorarnote.
+          </p>
+          <ol className="list-decimal space-y-1 pl-5 text-muted text-sm">
+            <li>
+              Mollie-App am Handy installieren, mit dem Mollie-Konto anmelden, Tap to Pay
+              aktivieren.
+            </li>
+            <li>
+              Im Mollie-Dashboard unter Entwickler → API-Schlüssel den Live-Schlüssel kopieren (zum
+              Ausprobieren den Test-Schlüssel) und hier einfügen.
+            </li>
+            <li>Gerät wählen, auf dem kassiert wird.</li>
+          </ol>
+          {mollie.test && (
+            <p className="rounded-lg bg-amber-100 px-3 py-2 text-amber-900 text-sm dark:bg-amber-950 dark:text-amber-200">
+              Test-Schlüssel: Es wird nicht wirklich abgebucht, die Belege bucht LUMIVA als Test.
+            </p>
+          )}
+          <Formular aktion={mollieSpeichern} knopf="Speichern und prüfen">
+            <Feld
+              name="schluessel"
+              label="Mollie-API-Schlüssel"
+              typ="password"
+              autoComplete="off"
+              pflicht={!mollie.eingerichtet}
+              hinweis={
+                mollie.eingerichtet
+                  ? "Gespeichert. Leer lassen, um ihn zu behalten."
+                  : "Beginnt mit live_ oder test_."
+              }
+            />
+            {mollie.geraete.length > 0 && (
+              <Auswahl
+                name="terminalId"
+                label="Gerät für Tap to Pay"
+                wert={mollie.terminalId ?? ""}
+                optionen={[
+                  ...(mollie.terminalId ? [] : [{ wert: "", text: "Bitte wählen …" }]),
+                  ...mollie.geraete.map((g) => ({ wert: g.id, text: g.name })),
+                ]}
+              />
+            )}
+          </Formular>
+          {mollie.eingerichtet && (
+            <div>
+              <AktionsKnopf
+                aktion={mollieTrennen}
+                felder={{}}
+                text="Mollie trennen"
+                klasse="knopf-gefahr"
+                bestaetigen="Mollie trennen? Danach wird mit Karte wieder über „Geparkt“ in helloCash kassiert."
               />
             </div>
           )}

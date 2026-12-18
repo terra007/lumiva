@@ -23,7 +23,11 @@ async function kasseEinrichten(page: Page) {
   await expect(page.getByRole("button", { name: "helloCash trennen" })).toBeVisible();
   // Jetzt kennt LUMIVA die Mitarbeiter aus helloCash.
   await page.getByLabel("Kassier").selectOption({ label: "Empfang" });
-  await page.getByRole("button", { name: "Speichern und prüfen" }).click();
+  // Jetzt steht darunter auch Mollie mit eigenem Knopf.
+  await page
+    .locator("section", { hasText: "Registrierkasse helloCash" })
+    .getByRole("button", { name: "Speichern und prüfen" })
+    .click();
   await expect(page.getByLabel("Kassier")).toHaveValue("7");
 }
 
@@ -156,4 +160,56 @@ test("helloCash: nach „Erledigt“ mit Tap to Pay kassieren oder später bezah
   await paul.getByRole("button", { name: "Kassieren € 90,00" }).click();
   await fenster.getByRole("button", { name: "Bar" }).click();
   await expect(fenster.getByText(/Bezahlt \(Bar\)/)).toBeVisible();
+});
+
+test("Mollie: nach „Erledigt“ erscheint die Zahlung gleich in der Mollie-App", async ({ page }) => {
+  await neuePraxis(page);
+  await kasseEinrichten(page);
+  await page.goto("/einstellungen");
+  const bereich = page.locator("section", { hasText: "Tap to Pay mit Mollie" });
+  await bereich.getByLabel("Mollie-API-Schlüssel").fill("test_mollie");
+  await bereich.getByRole("button", { name: "Speichern und prüfen" }).click();
+  // Nur ein Gerät: gleich gewählt.
+  await expect(bereich.getByLabel("Gerät für Tap to Pay")).toHaveValue("term_handy");
+  await expect(bereich.getByText("Test-Schlüssel: Es wird nicht wirklich abgebucht")).toBeVisible();
+
+  await patientAnlegen(page, "Lena", "Gruber");
+  const heute = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna" }).format(new Date());
+  await page.goto(`/kalender?am=${heute}&datum=${heute}&uhrzeit=00:00`);
+  const formular = page.locator("#neuer-termin");
+  await formular.getByLabel("Patient").selectOption({ label: "Gruber, Lena" });
+  await formular.getByRole("button", { name: "Termin anlegen" }).click();
+  await expect(page.getByRole("link", { name: /00:00 Lena Gruber/ })).toBeVisible();
+
+  await page.goto("/");
+  const lena = page.getByRole("listitem").filter({ hasText: "Lena Gruber" });
+  await lena.getByRole("button", { name: "Erledigt" }).click();
+  const fenster = page.getByRole("dialog", { name: "Kassieren" });
+  await fenster.getByRole("button", { name: "Karte · Tap to Pay" }).click();
+  await expect(
+    fenster.getByText(/Der Betrag ist in der Mollie-App auf „iPhone Praxis“/),
+  ).toBeVisible();
+  await expect(fenster.getByRole("link", { name: "helloCash öffnen" })).toHaveCount(0);
+
+  const zahlung = (await anfragenAnHellocash())
+    .filter((a) => a.pfad === "/mollie/v2/payments")
+    .at(-1);
+  expect(zahlung?.body).toMatchObject({
+    amount: { currency: "EUR", value: "90.00" },
+    method: "pointofsale",
+    terminalId: "term_handy",
+  });
+
+  // Am Handy bezahlt: LUMIVA bucht den Beleg in helloCash.
+  await fetch(`${HELLOCASH}/_mollie-bezahlt`, { method: "POST" });
+  await expect(fenster.getByText(/Bezahlt \(Bankomat\), Beleg T-\d+/)).toBeVisible({
+    timeout: 15_000,
+  });
+  const beleg = (await anfragenAnHellocash())
+    .filter((a) => a.pfad === "/invoices" && a.methode === "POST")
+    .at(-1);
+  expect(beleg?.body).toMatchObject({ payment_method: "Bankomat", test_mode: true });
+  expect(JSON.stringify(await anfragenAnHellocash())).not.toMatch(/Lena|Gruber/);
+  await fenster.getByRole("button", { name: "Fertig" }).click();
+  await expect(lena.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
 });

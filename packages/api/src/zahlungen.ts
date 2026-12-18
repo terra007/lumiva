@@ -12,8 +12,8 @@
  */
 import { type Datenbank, schema } from "@lumiva/db";
 import { entschluesseln } from "@lumiva/db/crypto";
-import { wienDatum } from "@lumiva/domain";
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { formatDatum, formatHonorarnoteNummer, wienDatum } from "@lumiva/domain";
+import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import {
   type Beleg,
   HellocashFehler,
@@ -21,6 +21,7 @@ import {
   type KassierterBeleg,
   type Zahlungsart,
 } from "./hellocash";
+import { istTestSchluessel, MollieFehler, mollieClient, mollieFertig } from "./mollie";
 
 type Praxis = { id: string; schluessel: Buffer };
 
@@ -51,6 +52,32 @@ export async function hellocashKontoLaden(
     kassierName: k.kassierName,
     steuersatz: k.steuersatz,
     testmodus: k.testmodus,
+  };
+}
+
+export type MollieKonto = {
+  schluessel: string;
+  terminalId: string | null;
+  terminalName: string | null;
+  test: boolean;
+};
+
+export async function mollieKontoLaden(db: Datenbank, praxis: Praxis): Promise<MollieKonto | null> {
+  const [k] = await db
+    .select()
+    .from(schema.mollieKonten)
+    .where(eq(schema.mollieKonten.praxisId, praxis.id));
+  if (!k) return null;
+  const schluessel = entschluesseln(
+    k.apiKeyEnc,
+    praxis.schluessel,
+    `mollie_konten.api_key:${praxis.id}`,
+  );
+  return {
+    schluessel,
+    terminalId: k.terminalId,
+    terminalName: k.terminalName,
+    test: istTestSchluessel(schluessel),
   };
 }
 
@@ -373,7 +400,14 @@ export function parkReferenz(zahlungId: string): string {
   return `LV-${zahlungId.replace(/-/g, "").slice(0, 8).toUpperCase()}`;
 }
 
-/** Offene, in helloCash geparkte Zahlungen je Ziel (Termin oder Honorarnote). */
+/** Solange eine Kartenzahlung offen ist, bleibt die Sitzung bzw. Honorarnote, wie sie ist. */
+export const KARTE_OFFEN =
+  "Dafür ist eine Kartenzahlung offen (Mollie-App oder in helloCash unter „Geparkt“). Bitte erst kassieren oder in LUMIVA zurückziehen.";
+
+/**
+ * Offene Kartenzahlungen je Ziel (Termin oder Honorarnote), die noch kassiert werden können:
+ * in helloCash geparkt oder an Tap to Pay bei Mollie geschickt.
+ */
 export async function geparkteZahlungen(
   db: Datenbank,
   praxisId: string,
@@ -387,7 +421,7 @@ export async function geparkteZahlungen(
       and(
         eq(schema.zahlungen.praxisId, praxisId),
         eq(schema.zahlungen.status, "offen"),
-        isNotNull(schema.zahlungen.geparktId),
+        or(isNotNull(schema.zahlungen.geparktId), isNotNull(schema.zahlungen.mollieId)),
         ziel.terminIds
           ? inArray(schema.zahlungen.terminId, ziel.terminIds)
           : eq(schema.zahlungen.honorarnoteId, ziel.honorarnoteId ?? ""),
@@ -440,12 +474,178 @@ export async function parken(opts: {
   return { zahlungId: zahlung.id, name };
 }
 
+/**
+ * Karte mit Tap to Pay direkt über Mollie: schickt die Zahlung an das Gerät der Praxis; dort
+ * erscheint sie gleich in der Mollie-App. Den Beleg bucht LUMIVA in helloCash, sobald Mollie
+ * „paid“ meldet (geparktAbgleichen).
+ */
+export async function karteMollie(opts: {
+  db: Datenbank;
+  praxisId: string;
+  mollie: MollieKonto;
+  ziel: Ziel;
+  betragCent: number;
+  beschreibung: string;
+}): Promise<{ zahlungId: string; testLink: string | null }> {
+  const { db, praxisId, mollie, ziel, betragCent } = opts;
+  const [zahlung] = await db
+    .insert(schema.zahlungen)
+    .values({ praxisId, ...ziel, art: "kasse", zahlungsart: "Karte", betragCent })
+    .returning({ id: schema.zahlungen.id });
+  if (!zahlung) throw new Error("Zahlung nicht angelegt");
+  try {
+    if (!mollie.terminalId)
+      throw new MollieFehler("Bitte in den Einstellungen ein Gerät für Tap to Pay wählen.", 400);
+    const m = await mollieClient(mollie.schluessel).zahlungAnlegen({
+      betragCent,
+      beschreibung: opts.beschreibung,
+      terminalId: mollie.terminalId,
+    });
+    await db
+      .update(schema.zahlungen)
+      .set({ mollieId: m.id })
+      .where(eq(schema.zahlungen.id, zahlung.id));
+    return { zahlungId: zahlung.id, testLink: m.testLink };
+  } catch (e) {
+    await db
+      .update(schema.zahlungen)
+      .set({ status: "fehlgeschlagen", abgeschlossenAm: new Date() })
+      .where(eq(schema.zahlungen.id, zahlung.id));
+    if (e instanceof MollieFehler && e.status === 0)
+      throw new MollieFehler(
+        "Mollie hat nicht geantwortet. Bitte am Gerät nachsehen, ob die Zahlung angekommen ist, bevor du es noch einmal versuchst.",
+        0,
+      );
+    throw e;
+  }
+}
+
+/** Text auf dem helloCash-Beleg, wie beim Kassieren: nur Datum bzw. Nummer der Note. */
+async function belegTexte(db: Datenbank, z: typeof schema.zahlungen.$inferSelect) {
+  if (z.terminId) {
+    const [t] = await db
+      .select({ beginn: schema.termine.beginn })
+      .from(schema.termine)
+      .where(and(eq(schema.termine.praxisId, z.praxisId), eq(schema.termine.id, z.terminId)));
+    const datum = formatDatum(wienDatum(t?.beginn ?? z.erstelltAm));
+    return { bezeichnung: `Honorar Sitzung ${datum}`, text: `Sitzung vom ${datum}` };
+  }
+  const [n] = await db
+    .select({ jahr: schema.honorarnoten.jahr, laufendeNummer: schema.honorarnoten.laufendeNummer })
+    .from(schema.honorarnoten)
+    .where(
+      and(
+        eq(schema.honorarnoten.praxisId, z.praxisId),
+        eq(schema.honorarnoten.id, z.honorarnoteId ?? ""),
+      ),
+    );
+  const nummer = n ? formatHonorarnoteNummer(n.jahr, n.laufendeNummer) : "";
+  return { bezeichnung: `Honorar lt. Honorarnote ${nummer}`, text: `Honorarnote ${nummer}` };
+}
+
 export type ParkStand =
   | { status: "offen" }
   | { status: "bezahlt"; beleg: KassierterBeleg }
   | { status: "verworfen" }
   /** Nicht mehr geparkt, aber (noch) kein passender Beleg: offen lassen, nichts vermuten. */
-  | { status: "unklar" };
+  | { status: "unklar" }
+  /** Bei Mollie bezahlt, der Beleg in helloCash fehlt noch (wird beim nächsten Abgleich gebucht). */
+  | { status: "belegFehlt"; meldung: string };
+
+/**
+ * Kartenzahlung über Mollie abgleichen. Bei „paid“ bucht LUMIVA genau einmal den Beleg in
+ * helloCash (Registrierkassenpflicht, § 131b BAO): Wer die Zahlung zuerst sieht, reserviert sie
+ * über abgeschlossenAm; scheitert helloCash eindeutig, wird die Reservierung zurückgegeben.
+ */
+async function mollieAbgleichen(
+  db: Datenbank,
+  konto: HellocashKonto,
+  mollie: MollieKonto,
+  zahlung: typeof schema.zahlungen.$inferSelect,
+): Promise<ParkStand> {
+  const m = await mollieClient(mollie.schluessel).zahlungLaden(zahlung.mollieId ?? "");
+  if (!mollieFertig(m.status)) return { status: "offen" };
+  if (m.status !== "paid") {
+    await db
+      .update(schema.zahlungen)
+      .set({ status: "fehlgeschlagen", abgeschlossenAm: new Date() })
+      .where(and(eq(schema.zahlungen.id, zahlung.id), eq(schema.zahlungen.status, "offen")));
+    return { status: "verworfen" };
+  }
+  // Debitkarte (in Österreich meist): Bankomat; nur eine Kreditkarte als solche buchen.
+  const zahlungsart: Zahlungsart = m.kartenart === "credit" ? "Kreditkarte" : "Bankomat";
+  const referenz = parkReferenz(zahlung.id);
+  const client = hellocashClient(konto.token);
+  const [reserviert] = await db
+    .update(schema.zahlungen)
+    .set({ abgeschlossenAm: new Date() })
+    .where(
+      and(
+        eq(schema.zahlungen.id, zahlung.id),
+        eq(schema.zahlungen.status, "offen"),
+        isNull(schema.zahlungen.abgeschlossenAm),
+      ),
+    )
+    .returning({ id: schema.zahlungen.id });
+  if (!reserviert) {
+    // Ein anderer Abgleich bucht gerade, oder helloCash hat vor einer Weile nicht geantwortet.
+    // Nach einer Minute nachsehen: Beleg da, dann vermerken; sonst freigeben und neu buchen.
+    const [jetzt] = await db
+      .select({ am: schema.zahlungen.abgeschlossenAm, status: schema.zahlungen.status })
+      .from(schema.zahlungen)
+      .where(eq(schema.zahlungen.id, zahlung.id));
+    if (jetzt?.status === "offen" && jetzt.am && Date.now() - jetzt.am.getTime() > 60_000) {
+      const gefunden = await client.belegZuReferenz({
+        ab: wienDatum(zahlung.erstelltAm),
+        betragCent: zahlung.betragCent,
+        referenz,
+      });
+      if (gefunden) {
+        await alsBezahltVermerken(db, zahlung.praxisId, zahlung.id, zahlung, {
+          ...gefunden,
+          zahlungsart,
+        });
+        return { status: "bezahlt", beleg: { ...gefunden, zahlungsart } };
+      }
+      await db
+        .update(schema.zahlungen)
+        .set({ abgeschlossenAm: null })
+        .where(and(eq(schema.zahlungen.id, zahlung.id), eq(schema.zahlungen.status, "offen")));
+    }
+    return {
+      status: "belegFehlt",
+      meldung:
+        "Bei Mollie bezahlt. Der Beleg in helloCash wird gerade gebucht; LUMIVA versucht es weiter.",
+    };
+  }
+  const texte = await belegTexte(db, zahlung);
+  try {
+    const beleg = await client.belegAnlegen({
+      ...texte,
+      // Referenz, um den Beleg wiederzufinden, falls helloCash nicht antwortet.
+      bezeichnung: `${texte.bezeichnung} · ${referenz}`,
+      betragCent: zahlung.betragCent,
+      steuersatz: konto.steuersatz,
+      zahlungsart,
+      kassierId: konto.kassierId,
+      test: konto.testmodus || mollie.test,
+    });
+    await alsBezahltVermerken(db, zahlung.praxisId, zahlung.id, zahlung, { ...beleg, zahlungsart });
+    return { status: "bezahlt", beleg: { id: beleg.id, nummer: beleg.nummer, zahlungsart } };
+  } catch (e) {
+    // Eindeutig abgelehnt: Reservierung zurückgeben, beim nächsten Abgleich erneut versuchen.
+    // Keine Antwort: helloCash hat den Beleg vielleicht doch; nach einer Minute nachsehen (oben).
+    if (!(e instanceof HellocashFehler && e.status === 0))
+      await db
+        .update(schema.zahlungen)
+        .set({ abgeschlossenAm: null })
+        .where(eq(schema.zahlungen.id, zahlung.id));
+    return {
+      status: "belegFehlt",
+      meldung: `Bei Mollie bezahlt, aber der Beleg in helloCash fehlt: ${e instanceof Error ? e.message : "unbekannter Fehler"}`,
+    };
+  }
+}
 
 /**
  * Gleicht eine geparkte Zahlung mit helloCash ab: noch geparkt, in der App kassiert (dann als
@@ -457,6 +657,7 @@ export async function geparktAbgleichen(
   db: Datenbank,
   konto: HellocashKonto,
   zahlung: typeof schema.zahlungen.$inferSelect,
+  mollie: MollieKonto | null = null,
 ): Promise<ParkStand> {
   if (zahlung.status === "bezahlt" && zahlung.belegId)
     return {
@@ -467,6 +668,10 @@ export async function geparktAbgleichen(
         zahlungsart: zahlung.zahlungsart ?? "Karte",
       },
     };
+  if (zahlung.status === "offen" && zahlung.mollieId) {
+    if (!mollie) throw new MollieFehler("Mollie ist nicht mehr eingerichtet (Einstellungen).", 0);
+    return mollieAbgleichen(db, konto, mollie, zahlung);
+  }
   if (zahlung.status !== "offen" || !zahlung.geparktId) return { status: "verworfen" };
   const client = hellocashClient(konto.token);
   if (await client.geparktOffen(zahlung.geparktId)) return { status: "offen" };
@@ -488,13 +693,27 @@ export async function geparkteVerwerfen(
   db: Datenbank,
   konto: HellocashKonto,
   zahlungen: (typeof schema.zahlungen.$inferSelect)[],
+  mollie: MollieKonto | null = null,
 ): Promise<void> {
   const client = hellocashClient(konto.token);
   for (const z of zahlungen) {
-    // Schon in der App kassiert? Dann nicht ein zweites Mal kassieren.
-    const stand = await geparktAbgleichen(db, konto, z);
-    if (stand.status === "bezahlt")
-      throw new HellocashFehler("Die Zahlung wurde in helloCash bereits mit Karte kassiert.", 409);
+    // Schon kassiert? Dann nicht ein zweites Mal kassieren.
+    const stand = await geparktAbgleichen(db, konto, z, mollie);
+    if (stand.status === "bezahlt" || stand.status === "belegFehlt")
+      throw new HellocashFehler("Die Zahlung wurde bereits mit Karte kassiert.", 409);
+    if (stand.status === "offen" && z.mollieId && mollie) {
+      await mollieClient(mollie.schluessel).zahlungAbbrechen(z.mollieId);
+      // Zwischen Abfrage und Abbruch bezahlt? Dann gilt die Kartenzahlung.
+      const danach = await geparktAbgleichen(db, konto, z, mollie);
+      if (danach.status === "bezahlt" || danach.status === "belegFehlt")
+        throw new HellocashFehler("Die Zahlung wurde bereits mit Karte kassiert.", 409);
+      // Mollie hat nicht abgebrochen (läuft am Gerät gerade): sonst droht doppelt kassiert.
+      if (danach.status === "offen")
+        throw new MollieFehler(
+          "Die Kartenzahlung läuft am Handy noch. Bitte dort in der Mollie-App abbrechen.",
+          409,
+        );
+    }
     if (stand.status === "offen" && z.geparktId) await client.parkVerwerfen(z.geparktId);
     await db
       .update(schema.zahlungen)

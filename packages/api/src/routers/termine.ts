@@ -14,7 +14,7 @@ import { z } from "zod";
 import { patientenFilter, patientLaden } from "../sichtbarkeit";
 import { inPraxis, router } from "../trpc";
 import { patientName, praxisOrte, protokollieren } from "../werkzeuge";
-import { bezahlteSitzungen, geparkteZahlungen, termineAufNote } from "../zahlungen";
+import { bezahlteSitzungen, geparkteZahlungen, KARTE_OFFEN, termineAufNote } from "../zahlungen";
 
 const MINUTE = 60_000;
 
@@ -247,8 +247,7 @@ export const termineRouter = router({
       if ((await geparkteZahlungen(ctx.db, ctx.praxis.id, { terminIds: [termin.id] })).length > 0)
         throw new TRPCError({
           code: "CONFLICT",
-          message:
-            "Dafür liegt ein Beleg in helloCash unter „Geparkt“. Bitte erst dort kassieren oder in LUMIVA zurückziehen.",
+          message: KARTE_OFFEN,
         });
       await ctx.db
         .update(schema.termine)
