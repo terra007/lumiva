@@ -300,6 +300,23 @@ export const hellocashKonten = pgTable("hellocash_konten", {
 });
 
 /**
+ * Zugang der Praxis zu Mollie, für Kartenzahlungen mit Tap to Pay direkt aus LUMIVA
+ * (https://docs.mollie.com/docs/integrating-in-person-payments). LUMIVA schickt die Zahlung an
+ * das gewählte Gerät (terminalId); dort erscheint sie in der Mollie-App zum Kassieren.
+ */
+export const mollieKonten = pgTable("mollie_konten", {
+  praxisId: uuid()
+    .primaryKey()
+    .references(() => praxen.id),
+  /** API-Schlüssel (live_… oder test_…), verschlüsselt wie das helloCash-Token. */
+  apiKeyEnc: text().notNull(),
+  /** Gewähltes Gerät; leer, bis der Inhaber eines gewählt hat. */
+  terminalId: text(),
+  terminalName: text(),
+  geaendertAm: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * Zahlungen: gleich nach einer Sitzung (terminId) oder für eine Honorarnote (honorarnoteId).
  * Neu als Beleg der Registrierkasse helloCash (art „kasse“), früher über SumUp.
  * An helloCash gehen nur Betrag, Datum bzw. Nummer der Note, nie Name oder Diagnose.
@@ -329,6 +346,8 @@ export const zahlungen = pgTable(
      * helloCash-App mit Mollie kassiert. Solange er offen ist, steht die Zahlung auf „offen“.
      */
     geparktId: integer(),
+    /** Karte mit Tap to Pay über Mollie direkt: ID der Zahlung bei Mollie (tr_…). */
+    mollieId: text(),
     /** Nur alte SumUp-Zahlungen: Transaktion bzw. Checkout bei SumUp. */
     anbieterId: text(),
     zahlseiteUrl: text(),

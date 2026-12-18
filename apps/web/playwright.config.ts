@@ -55,6 +55,7 @@ export default defineConfig({
         LUMIVA_HAUPTSCHLUESSEL: randomBytes(32).toString("base64"),
         BETTER_AUTH_SECRET: randomBytes(32).toString("base64"),
         LUMIVA_HELLOCASH_URL: `http://localhost:${HELLOCASH_PORT}`,
+        LUMIVA_MOLLIE_URL: `http://localhost:${HELLOCASH_PORT}/mollie/v2`,
         // „Passwort vergessen“: Mails als Dateien, die Tests lesen den Link daraus.
         LUMIVA_MAIL_ORDNER: path.join(process.env.LUMIVA_E2E_DATEN, "mails"),
         // Jeder Test legt sein eigenes Konto an; im Betrieb gibt es nur das erste.

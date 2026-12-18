@@ -367,9 +367,20 @@ export async function kassieren(
 
 export type ParkErgebnis =
   | { fehler: string }
-  | { fehler?: undefined; zahlungId: string; name: string; betragCent: number };
+  | {
+      fehler?: undefined;
+      zahlungId: string;
+      name: string;
+      betragCent: number;
+      /** mollie: Zahlung ist schon auf dem Gerät; geparkt: in der helloCash-App unter „Geparkt“. */
+      art: "mollie" | "geparkt";
+      testLink: string | null;
+    };
 
-/** Karte mit Tap to Pay: parkt den Beleg in helloCash, zum Kassieren in der helloCash-App. */
+/**
+ * Karte mit Tap to Pay: mit Mollie erscheint die Zahlung gleich auf dem Gerät; sonst wird der Beleg
+ * in helloCash geparkt, zum Kassieren in der helloCash-App.
+ */
 export async function parken(ziel: KassierZiel): Promise<ParkErgebnis> {
   try {
     return await (await api()).zahlungen.parken(ziel);
@@ -379,25 +390,34 @@ export async function parken(ziel: KassierZiel): Promise<ParkErgebnis> {
   }
 }
 
+type KartenArt = { art: "mollie" | "geparkt"; fehler?: undefined };
 export type ParkStand =
-  | { status: "offen" | "verworfen" | "unklar"; fehler?: undefined }
-  | { status: "bezahlt"; zahlungsart: string; belegNummer: string | null; fehler?: undefined }
+  | (KartenArt & { status: "offen" | "verworfen" | "unklar" })
+  | (KartenArt & { status: "bezahlt"; zahlungsart: string; belegNummer: string | null })
+  | (KartenArt & { status: "belegFehlt"; meldung: string })
   | { status?: undefined; fehler: string };
 
-/** Ob der geparkte Beleg in der helloCash-App schon kassiert (oder verworfen) wurde. */
+/** Ob die Kartenzahlung (Mollie oder geparkter Beleg) schon kassiert oder abgebrochen wurde. */
 export async function geparktStand(zahlungId: string): Promise<ParkStand> {
   try {
     const stand = await (await api()).zahlungen.geparkt({ zahlungId });
-    return stand.status === "bezahlt"
-      ? { status: "bezahlt", zahlungsart: stand.zahlungsart, belegNummer: stand.belegNummer }
-      : { status: stand.status };
+    const { art } = stand;
+    if (stand.status === "bezahlt")
+      return {
+        art,
+        status: "bezahlt",
+        zahlungsart: stand.zahlungsart,
+        belegNummer: stand.belegNummer,
+      };
+    if (stand.status === "belegFehlt") return { art, status: "belegFehlt", meldung: stand.meldung };
+    return { art, status: stand.status };
   } catch (e) {
     unstable_rethrow(e);
     return { fehler: fehlertext(e) ?? "helloCash ist gerade nicht erreichbar." };
   }
 }
 
-/** Geparkten Beleg zurückziehen: in helloCash verwerfen, die Sitzung ist wieder offen. */
+/** Kartenzahlung zurückziehen (bei Mollie abbrechen, in helloCash verwerfen); die Sitzung ist wieder offen. */
 export async function parkZurueckziehen(zahlungId: string): Promise<Ergebnis> {
   return ausfuehren(async () => (await api()).zahlungen.parkZurueckziehen({ zahlungId }));
 }
@@ -455,4 +475,25 @@ export async function abwesenheitAnlegen(_: Ergebnis, d: FormData): Promise<Erge
 
 export async function abwesenheitLoeschen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
   return ausfuehren(async () => (await api()).abwesenheiten.loeschen({ id: s(d, "id") }));
+}
+
+/** Tap to Pay über Mollie einrichten: Schlüssel prüfen und speichern, Gerät wählen. */
+export async function mollieSpeichern(_: Ergebnis, d: FormData): Promise<Ergebnis> {
+  return ausfuehren(
+    async () =>
+      (await api()).zahlungen.mollieSpeichern({
+        schluessel: optional(d, "schluessel"),
+        terminalId: optional(d, "terminalId"),
+      }),
+    (r) =>
+      r.gewaehlt
+        ? undefined
+        : r.geraete === 0
+          ? "Gespeichert. Mollie meldet noch kein Gerät: Mollie-App am Handy installieren, anmelden und Tap to Pay aktivieren, dann noch einmal speichern."
+          : "Gespeichert. Bitte noch das Gerät für Tap to Pay wählen.",
+  );
+}
+
+export async function mollieTrennen(_: Ergebnis): Promise<Ergebnis> {
+  return ausfuehren(async () => (await api()).zahlungen.mollieTrennen());
 }

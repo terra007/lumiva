@@ -24,6 +24,53 @@ const hellocash = {
   >(),
 };
 
+/** Nachgebaute Mollie-API v2 (Schlüssel „test_mollie“) mit einem Handy als Gerät. */
+const mollie = {
+  /** false: Mollie bricht nicht ab (Zahlung läuft am Gerät gerade). */
+  abbrechenGeht: true,
+  zahlungen: new Map<string, { id: string; status: string; details?: { cardFunding: string } }>(),
+};
+
+/** Was der Patient am Handy tut: Karte hinhalten; Mollie meldet die Zahlung als bezahlt. */
+function amHandyBezahlt(id: string, status = "paid") {
+  const z = mollie.zahlungen.get(id);
+  if (!z) throw new Error("keine Zahlung");
+  z.status = status;
+  z.details = { cardFunding: "debit" };
+}
+
+function mollieAttrappe(url: URL, methode: string, auth: string | null) {
+  const json = (daten: unknown, status = 200) => Response.json(daten, { status });
+  if (auth !== "Bearer test_mollie") return json({ status: 401 }, 401);
+  if (url.pathname === "/v2/terminals")
+    return json({
+      _embedded: {
+        terminals: [{ id: "term_handy", description: "iPhone Praxis", status: "active" }],
+      },
+    });
+  if (url.pathname === "/v2/payments" && methode === "POST") {
+    const id = `tr_${++hellocash.naechsteId}`;
+    mollie.zahlungen.set(id, { id, status: "open" });
+    return json(
+      {
+        id,
+        status: "open",
+        _links: {
+          changePaymentState: { href: `https://www.mollie.com/checkout/test-mode?id=${id}` },
+        },
+      },
+      201,
+    );
+  }
+  const z = mollie.zahlungen.get(url.pathname.replace("/v2/payments/", ""));
+  if (!z) return json({ status: 404 }, 404);
+  if (methode === "DELETE") {
+    if (!mollie.abbrechenGeht) return json({ status: 422 }, 422);
+    z.status = "canceled";
+  }
+  return json(z);
+}
+
 /** Was die Praxis in der helloCash-App tut: geparkten Beleg mit Karte (Tap to Pay) kassieren. */
 function inDerAppKassieren(geparktId: number) {
   const g = hellocash.geparkt.get(geparktId);
@@ -46,6 +93,7 @@ async function hellocashAttrappe(eingabe: string | URL | Request, init?: Request
   const methode = init?.method ?? "GET";
   hellocash.anfragen.push({ methode, pfad: url.pathname, body, auth });
   const json = (daten: unknown, status = 200) => Response.json(daten, { status });
+  if (url.origin === "https://api.mollie.com") return mollieAttrappe(url, methode, auth);
   if (url.origin !== "https://myhellocash.com") throw new Error(`unerwartet: ${url}`);
   if (auth !== "Bearer hc_test")
     return json({ error: { code: "unauthenticated", message: "Unauthenticated." } }, 401);
@@ -180,7 +228,10 @@ describe("Registrierkasse helloCash", () => {
 
   it("prüft das Token beim Einrichten und speichert es verschlüsselt", async () => {
     const { api } = await praxisMitNote();
-    expect(await api.zahlungen.verfuegbar()).toEqual({ kasse: false, testmodus: false });
+    expect(await api.zahlungen.verfuegbar()).toEqual({
+      kasse: false,
+      testmodus: false,
+    });
     await expect(api.zahlungen.speichern({ token: "falsch" })).rejects.toMatchObject({
       code: "BAD_GATEWAY",
       message: expect.stringContaining("ungültig"),
@@ -206,7 +257,10 @@ describe("Registrierkasse helloCash", () => {
     });
     // Leeres Token behält das gespeicherte.
     await api.zahlungen.speichern({ kassierId: 7, testmodus: true });
-    expect(await api.zahlungen.verfuegbar()).toEqual({ kasse: true, testmodus: true });
+    expect(await api.zahlungen.verfuegbar()).toEqual({
+      kasse: true,
+      testmodus: true,
+    });
     await api.zahlungen.speichern({ kassierId: 7 });
   });
 
@@ -465,6 +519,7 @@ describe("Kassieren nach der Sitzung", () => {
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(await api.zahlungen.geparkt({ zahlungId: geparkt.zahlungId })).toEqual({
       status: "offen",
+      art: "geparkt",
       betragCent: 9000,
     });
 
@@ -473,6 +528,7 @@ describe("Kassieren nach der Sitzung", () => {
     const belegId = inDerAppKassieren(geparktId ?? 0);
     expect(await api.zahlungen.geparkt({ zahlungId: geparkt.zahlungId })).toEqual({
       status: "bezahlt",
+      art: "geparkt",
       betragCent: 9000,
       zahlungsart: "Mollie Tap to Pay",
       belegNummer: `R-${belegId}`,
@@ -514,5 +570,176 @@ describe("Kassieren nach der Sitzung", () => {
     });
     const neu = await api.zahlungen.parken({ terminId: c.id });
     expect(neu.zahlungId).not.toBe(dritter.zahlungId);
+  });
+
+  it("Tap to Pay mit Mollie: Zahlung gleich am Handy, Beleg in helloCash erst nach „bezahlt“", async () => {
+    const api = createCaller(await kontextFuer(maria));
+    // Falscher Schlüssel: nichts gespeichert.
+    await expect(
+      api.zahlungen.mollieSpeichern({ schluessel: "test_falsch" }),
+    ).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+    });
+    await expect(api.zahlungen.mollieSpeichern({ schluessel: "pk_123" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    // Nur ein Gerät: gleich gewählt. Schlüssel verschlüsselt gespeichert.
+    expect(await api.zahlungen.mollieSpeichern({ schluessel: "test_mollie" })).toEqual({
+      geraete: 1,
+      gewaehlt: "iPhone Praxis",
+    });
+    const [konto] = await db.select().from(schema.mollieKonten);
+    expect(konto?.apiKeyEnc).not.toContain("test_mollie");
+    expect(await api.zahlungen.mollieEinstellungen()).toMatchObject({
+      eingerichtet: true,
+      test: true,
+      terminalId: "term_handy",
+    });
+
+    const [patient] = await api.patienten.liste();
+    const [einzel] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
+    const sitzung = async (tag: string) => {
+      await api.termine.anlegen({
+        patientId: patient?.id ?? "",
+        sitzungsartId: einzel?.id ?? "",
+        beginn: new Date(`${tag}T17:00:00Z`),
+      });
+      const [t] = await api.termine.zeitraum({
+        von: new Date(`${tag}T00:00:00Z`),
+        bis: new Date(`${tag}T23:00:00Z`),
+      });
+      if (!t) throw new Error("kein Termin");
+      await api.termine.status({ id: t.id, status: "erledigt" });
+      return t;
+    };
+
+    const a = await sitzung("2026-12-10");
+    const geparktVorher = hellocash.geparkt.size;
+    const karte = await api.zahlungen.parken({ terminId: a.id });
+    expect(karte).toMatchObject({
+      art: "mollie",
+      betragCent: 9000,
+      name: "iPhone Praxis",
+      testLink: expect.stringMatching(/^https:\/\//),
+    });
+    // Nichts in helloCash geparkt; an Mollie nur Betrag, Gerät und Datum.
+    expect(hellocash.geparkt.size).toBe(geparktVorher);
+    const anMollie = letzte(/\/v2\/payments$/);
+    expect(anMollie?.body).toEqual({
+      amount: { currency: "EUR", value: "90.00" },
+      description: "Honorar Sitzung 10.12.2026",
+      method: "pointofsale",
+      terminalId: "term_handy",
+    });
+    expect(JSON.stringify(anMollie?.body)).not.toMatch(/Anna|Berger|F32/);
+    // Nochmal: dieselbe Zahlung, keine zweite am Handy.
+    expect((await api.zahlungen.parken({ terminId: a.id })).zahlungId).toBe(karte.zahlungId);
+    expect(mollie.zahlungen.size).toBe(1);
+    await expect(api.termine.status({ id: a.id, status: "abgesagt" })).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    expect(await api.zahlungen.geparkt({ zahlungId: karte.zahlungId })).toEqual({
+      status: "offen",
+      art: "mollie",
+      betragCent: 9000,
+    });
+
+    // Am Handy bezahlt: genau ein Beleg in helloCash, als Bankomat (Debitkarte), im Testmodus.
+    const [mollieId] = [...mollie.zahlungen.keys()];
+    amHandyBezahlt(mollieId ?? "");
+    const vorher = hellocash.anfragen.filter(
+      (x) => x.pfad.endsWith("/invoices") && x.methode === "POST",
+    ).length;
+    const stand = await api.zahlungen.geparkt({ zahlungId: karte.zahlungId });
+    expect(stand).toMatchObject({ status: "bezahlt", art: "mollie", zahlungsart: "Bankomat" });
+    expect(await api.zahlungen.geparkt({ zahlungId: karte.zahlungId })).toEqual(stand);
+    const belege = hellocash.anfragen.filter(
+      (x) => x.pfad.endsWith("/invoices") && x.methode === "POST",
+    );
+    expect(belege.length).toBe(vorher + 1);
+    expect(belege.at(-1)?.body).toMatchObject({
+      payment_method: "Bankomat",
+      test_mode: true,
+      items: [{ name: expect.stringMatching(/^Honorar Sitzung 10\.12\.2026 · LV-/), price: 90 }],
+    });
+    const [bezahlt] = await api.termine.zeitraum({
+      von: new Date("2026-12-10T00:00:00Z"),
+      bis: new Date("2026-12-11T00:00:00Z"),
+    });
+    expect(bezahlt).toMatchObject({ geparkt: null, kassieren: null });
+
+    // helloCash lehnt den Beleg ab: bezahlt bei Mollie, Beleg fehlt; beim nächsten Abgleich gebucht.
+    const b = await sitzung("2026-12-11");
+    const zweite = await api.zahlungen.parken({ terminId: b.id });
+    amHandyBezahlt([...mollie.zahlungen.keys()].at(-1) ?? "");
+    hellocash.stoerung = "steuersatz";
+    expect(await api.zahlungen.geparkt({ zahlungId: zweite.zahlungId })).toMatchObject({
+      status: "belegFehlt",
+    });
+    // Nicht doppelt: Bar geht nicht mehr, die Karte ist schon belastet.
+    await expect(
+      api.zahlungen.kassieren({ terminId: b.id, zahlungsart: "Bar" }),
+    ).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+    });
+    expect(await api.zahlungen.geparkt({ zahlungId: zweite.zahlungId })).toMatchObject({
+      status: "bezahlt",
+    });
+
+    // helloCash antwortet nicht: offen lassen, nach einer Minute nachsehen und neu buchen.
+    const e = await sitzung("2026-12-14");
+    const fuenfte = await api.zahlungen.parken({ terminId: e.id });
+    amHandyBezahlt([...mollie.zahlungen.keys()].at(-1) ?? "");
+    hellocash.stoerung = "netz";
+    expect(await api.zahlungen.geparkt({ zahlungId: fuenfte.zahlungId })).toMatchObject({
+      status: "belegFehlt",
+    });
+    const posts = () =>
+      hellocash.anfragen.filter((x) => x.pfad.endsWith("/invoices") && x.methode === "POST").length;
+    const nachNetz = posts();
+    expect(await api.zahlungen.geparkt({ zahlungId: fuenfte.zahlungId })).toMatchObject({
+      status: "belegFehlt",
+    });
+    expect(posts()).toBe(nachNetz);
+    await db
+      .update(schema.zahlungen)
+      .set({ abgeschlossenAm: new Date(Date.now() - 120_000) })
+      .where(eq(schema.zahlungen.id, fuenfte.zahlungId));
+    await api.zahlungen.geparkt({ zahlungId: fuenfte.zahlungId });
+    expect(await api.zahlungen.geparkt({ zahlungId: fuenfte.zahlungId })).toMatchObject({
+      status: "bezahlt",
+    });
+    expect(posts()).toBe(nachNetz + 1);
+
+    // Doch bar: die Zahlung am Handy wird abgebrochen.
+    const c = await sitzung("2026-12-12");
+    await api.zahlungen.parken({ terminId: c.id });
+    const dritteId = [...mollie.zahlungen.keys()].at(-1) ?? "";
+    // Läuft am Handy gerade und Mollie bricht nicht ab: nicht bar buchen, sonst doppelt.
+    mollie.abbrechenGeht = false;
+    await expect(
+      api.zahlungen.kassieren({ terminId: c.id, zahlungsart: "Bar" }),
+    ).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+      message: expect.stringContaining("läuft am Handy"),
+    });
+    await expect(api.zahlungen.mollieTrennen()).rejects.toMatchObject({ code: "CONFLICT" });
+    mollie.abbrechenGeht = true;
+    await api.zahlungen.kassieren({ terminId: c.id, zahlungsart: "Bar" });
+    expect(mollie.zahlungen.get(dritteId)?.status).toBe("canceled");
+
+    // Am Handy abgelehnt: wieder offen, neu kassieren möglich.
+    const d = await sitzung("2026-12-13");
+    const vierte = await api.zahlungen.parken({ terminId: d.id });
+    amHandyBezahlt([...mollie.zahlungen.keys()].at(-1) ?? "", "failed");
+    expect(await api.zahlungen.geparkt({ zahlungId: vierte.zahlungId })).toMatchObject({
+      status: "verworfen",
+    });
+    const neu = await api.zahlungen.parken({ terminId: d.id });
+    expect(neu.zahlungId).not.toBe(vierte.zahlungId);
+    await api.zahlungen.parkZurueckziehen({ zahlungId: neu.zahlungId });
+
+    await api.zahlungen.mollieTrennen();
+    expect(await api.zahlungen.mollieEinstellungen()).toMatchObject({ eingerichtet: false });
   });
 });

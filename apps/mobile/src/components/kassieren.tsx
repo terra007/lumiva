@@ -23,8 +23,9 @@ const HELLOCASH_URL = "https://myhellocash.com/";
 
 /**
  * „Kassieren“ mit der Registrierkasse helloCash, wie in der Web-App:
- * - Karte · Tap to Pay: LUMIVA parkt den Beleg in helloCash; in der helloCash-App unter „Geparkt“
- *   öffnen und mit Mollie Tap to Pay kassieren. LUMIVA erkennt das und vermerkt die Zahlung.
+ * - Karte · Tap to Pay: Mit Mollie erscheint der Betrag gleich in der Mollie-App; ist bezahlt,
+ *   bucht LUMIVA den Beleg in helloCash. Ohne Mollie parkt LUMIVA den Beleg in helloCash, kassiert
+ *   wird in der helloCash-App unter „Geparkt“. LUMIVA erkennt beides von selbst.
  * - Bar: Beleg wird gleich gebucht, mit digitalem Beleg (QR-Code, Link).
  * - Später bezahlen (gleich nach „Erledigt“): Die Sitzung bleibt offen.
  * Ohne eingerichtete Kasse erscheint nichts. Klappt an Ort und Stelle auf, damit es auch in
@@ -78,7 +79,9 @@ export function Kassieren({
   const stand = useQuery({
     ...trpc.zahlungen.geparkt.queryOptions({ zahlungId: zahlungId ?? "" }),
     enabled: zahlungId !== null && !kassieren.data,
-    refetchInterval: (q) => (q.state.data?.status === "offen" ? 4000 : false),
+    // Offen oder bei Mollie bezahlt, aber Beleg in helloCash fehlt noch: weiter nachsehen.
+    refetchInterval: (q) =>
+      q.state.data?.status === "offen" || q.state.data?.status === "belegFehlt" ? 4000 : false,
   });
   const standDaten = stand.data;
   const schliessen = () => {
@@ -97,7 +100,7 @@ export function Kassieren({
   if (!offen)
     return (
       <Knopf
-        text={text ?? (geparkt ? "In helloCash offen" : `Kassieren ${euro(betragCent)}`)}
+        text={text ?? (geparkt ? "Kartenzahlung offen" : `Kassieren ${euro(betragCent)}`)}
         art="zweit"
         onPress={() => setOffen(true)}
       />
@@ -106,7 +109,63 @@ export function Kassieren({
   const fehler = kassieren.error ?? parken.error ?? zurueckziehen.error ?? stand.error;
   const bar = () => kassieren.mutate({ ...ziel, zahlungsart: "Bar" });
 
-  if (zahlungId && standDaten?.status !== "verworfen")
+  const weg = parken.data?.art ?? standDaten?.art;
+  if (zahlungId && standDaten?.status !== "verworfen" && weg === "mollie")
+    return (
+      <Karte style={{ gap: Spacing.two }}>
+        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <ThemedText type="smallBold">Karte · Tap to Pay</ThemedText>
+          <ThemedText type="smallBold" style={{ fontVariant: ["tabular-nums"] }}>
+            {euro(betragCent)}
+          </ThemedText>
+        </View>
+        <ThemedText type="small">
+          Der Betrag ist in der Mollie-App
+          {parken.data && parken.data.name !== "Tap to Pay" ? ` auf „${parken.data.name}“` : ""}.
+          Karte oder Handy des Patienten hinten ans Handy halten lassen.
+        </ThemedText>
+        {parken.data?.testLink && (
+          <Knopf
+            text="Testzahlung: Ergebnis festlegen"
+            art="zweit"
+            onPress={() => Linking.openURL(parken.data?.testLink ?? "")}
+          />
+        )}
+        {standDaten?.status === "belegFehlt" ? (
+          <ThemedText type="small" themeColor="hinweis">
+            {standDaten.meldung}
+          </ThemedText>
+        ) : (
+          <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
+            Warte auf die Zahlung …
+          </ThemedText>
+        )}
+        {fehler && <Fehler text={fehlerText(fehler)} />}
+        {standDaten?.status !== "belegFehlt" && (
+          <Reihe>
+            <Knopf text="Doch bar bezahlt" art="zweit" deaktiviert={laeuft} onPress={bar} />
+            <Knopf
+              text="Kartenzahlung abbrechen"
+              art="zweit"
+              deaktiviert={laeuft}
+              onPress={() => zurueckziehen.mutate({ zahlungId })}
+            />
+          </Reihe>
+        )}
+        <Knopf text="Später nachsehen" art="zweit" onPress={schliessen} />
+      </Karte>
+    );
+
+  if (zahlungId && !weg && !fehler)
+    return (
+      <Karte>
+        <ThemedText type="small" themeColor="textSecondary">
+          Einen Moment …
+        </ThemedText>
+      </Karte>
+    );
+
+  if (zahlungId && standDaten?.status !== "verworfen" && weg === "geparkt")
     return (
       <Karte style={{ gap: Spacing.two }}>
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
@@ -157,7 +216,9 @@ export function Kassieren({
       </View>
       {standDaten?.status === "verworfen" && (
         <ThemedText type="small" themeColor="textSecondary">
-          Der Beleg wurde in helloCash verworfen.
+          {standDaten.art === "mollie"
+            ? "Die Kartenzahlung wurde abgebrochen oder abgelehnt."
+            : "Der Beleg wurde in helloCash verworfen."}
         </ThemedText>
       )}
       <Knopf text="Karte · Tap to Pay" deaktiviert={laeuft} onPress={() => parken.mutate(ziel)} />
@@ -247,7 +308,7 @@ export function KassierenKnopf({
       geoeffnet={geoeffnet}
       text={
         geparkt
-          ? "In helloCash offen"
+          ? "Kartenzahlung offen"
           : kassieren
             ? `${kassieren.abschliessen ? "Erledigt · kassieren" : "Kassieren"} ${euro(kassieren.betragCent)}`
             : undefined

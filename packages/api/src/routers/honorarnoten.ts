@@ -17,6 +17,7 @@ import { dec, decOpt, enc, kontaktLesen, patientName, protokollieren } from "../
 import {
   bezahlteSitzungen,
   geparkteZahlungen,
+  KARTE_OFFEN,
   noteAusgleichen,
   notenBelegeStornieren,
   notenZahlungen,
@@ -184,8 +185,7 @@ export const honorarnotenRouter = router({
       if ((await geparkteZahlungen(ctx.db, ctx.praxis.id, { terminIds: input.terminIds })).length)
         throw new TRPCError({
           code: "CONFLICT",
-          message:
-            "Dafür liegt ein Beleg in helloCash unter „Geparkt“. Bitte erst dort kassieren oder in LUMIVA zurückziehen.",
+          message: KARTE_OFFEN,
         });
       const [[praxis], [therapeut], diagnoseIcd10] = await Promise.all([
         ctx.db.select().from(schema.praxen).where(eq(schema.praxen.id, ctx.praxis.id)),
@@ -321,8 +321,7 @@ export const honorarnotenRouter = router({
     if ((await geparkteZahlungen(ctx.db, ctx.praxis.id, { honorarnoteId: note.id })).length)
       throw new TRPCError({
         code: "CONFLICT",
-        message:
-          "Dafür liegt ein Beleg in helloCash unter „Geparkt“. Bitte erst dort kassieren oder in LUMIVA zurückziehen.",
+        message: KARTE_OFFEN,
       });
     // Kassenbelege der Note in helloCash mit stornieren (Korrektur nur per Storno, § 132a BAO
     // und RKSV). Scheitert das, bleibt die Note unverändert.

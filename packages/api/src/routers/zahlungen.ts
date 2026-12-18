@@ -7,9 +7,10 @@ import {
   wienZeit,
 } from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { HellocashFehler, hellocashClient, ZAHLUNGSARTEN } from "../hellocash";
+import { MollieFehler, mollieClient } from "../mollie";
 import { patientenFilter } from "../sichtbarkeit";
 import { inhaberIn, inPraxis, router } from "../trpc";
 import { enc, protokollieren } from "../werkzeuge";
@@ -20,7 +21,9 @@ import {
   geparkteZahlungen,
   type HellocashKonto,
   hellocashKontoLaden,
+  karteMollie,
   kassieren,
+  mollieKontoLaden,
   offenCent,
   parken,
   parkReferenz,
@@ -33,7 +36,7 @@ type PraxisCtx = Parameters<typeof protokollieren>[0];
 
 /** Fehler von helloCash als Meldung für die Oberfläche, ohne Antwortinhalt. */
 export function alsTrpcFehler(e: unknown): never {
-  if (e instanceof HellocashFehler)
+  if (e instanceof HellocashFehler || e instanceof MollieFehler)
     throw new TRPCError({ code: "BAD_GATEWAY", message: e.message });
   throw e;
 }
@@ -154,13 +157,13 @@ function geparkteFuer(ctx: Ctx & PraxisCtx, ziel: Ziel) {
 const UNKLAR =
   "Der geparkte Beleg ist in helloCash nicht mehr offen, aber auch nicht als kassiert zu finden. Bitte in helloCash nachsehen; wurde er verworfen, hier „Beleg zurückziehen“.";
 
-/** Geparkte Zahlung, deren Patient die Person sehen darf (wie bei Sitzung und Note). */
+/** Kartenzahlung (geparkt oder Mollie), deren Patient die Person sehen darf (wie bei Sitzung und Note). */
 async function geparkteZahlung(ctx: Ctx & PraxisCtx, zahlungId: string) {
   const [zahlung] = await ctx.db
     .select()
     .from(schema.zahlungen)
     .where(and(eq(schema.zahlungen.praxisId, ctx.praxis.id), eq(schema.zahlungen.id, zahlungId)));
-  const sichtbar = !zahlung?.geparktId
+  const sichtbar = !(zahlung?.geparktId || zahlung?.mollieId)
     ? []
     : zahlung.terminId
       ? await ctx.db
@@ -305,13 +308,19 @@ export const zahlungenRouter = router({
               : eq(schema.zahlungen.honorarnoteId, ziel.honorarnoteId),
             eq(schema.zahlungen.status, "offen"),
             isNull(schema.zahlungen.geparktId),
+            isNull(schema.zahlungen.mollieId),
             gt(schema.zahlungen.erstelltAm, new Date(Date.now() - 60_000)),
           ),
         );
       if (laeuft)
         throw new TRPCError({ code: "CONFLICT", message: "Wird gerade kassiert, einen Moment." });
       // Liegt der Beleg schon für Tap to Pay in helloCash, dort verwerfen (z. B. doch bar).
-      await geparkteVerwerfen(ctx.db, konto, await geparkteFuer(ctx, ziel)).catch(alsTrpcFehler);
+      await geparkteVerwerfen(
+        ctx.db,
+        konto,
+        await geparkteFuer(ctx, ziel),
+        await mollieKontoLaden(ctx.db, ctx.praxis),
+      ).catch(alsTrpcFehler);
 
       const { zahlungId, beleg } = await kassieren({
         db: ctx.db,
@@ -347,6 +356,7 @@ export const zahlungenRouter = router({
    */
   parken: inPraxis.input(zielEingabe).mutation(async ({ ctx, input }) => {
     const konto = await kontoPflicht(ctx);
+    const mollie = await mollieKontoLaden(ctx.db, ctx.praxis);
     const z = await kassierZiel(ctx, input);
     // Doppelklick oder zwei Geräte: Wird gerade geparkt, nicht noch einmal.
     const [laeuft] = await ctx.db
@@ -360,22 +370,51 @@ export const zahlungenRouter = router({
             : eq(schema.zahlungen.honorarnoteId, z.ziel.honorarnoteId ?? ""),
           eq(schema.zahlungen.status, "offen"),
           isNull(schema.zahlungen.geparktId),
+          isNull(schema.zahlungen.mollieId),
           gt(schema.zahlungen.erstelltAm, new Date(Date.now() - 60_000)),
         ),
       );
     if (laeuft)
       throw new TRPCError({ code: "CONFLICT", message: "Wird gerade kassiert, einen Moment." });
     for (const bisher of await geparkteFuer(ctx, z.ziel)) {
-      const stand = await geparktAbgleichen(ctx.db, konto, bisher).catch(alsTrpcFehler);
+      const stand = await geparktAbgleichen(ctx.db, konto, bisher, mollie).catch(alsTrpcFehler);
       if (stand.status === "unklar") throw new TRPCError({ code: "CONFLICT", message: UNKLAR });
       if (stand.status === "offen")
         return {
           zahlungId: bisher.id,
           betragCent: bisher.betragCent,
-          name: `${z.name} · ${parkReferenz(bisher.id)}`,
+          ...(bisher.mollieId
+            ? { name: mollie?.terminalName ?? "Tap to Pay", art: "mollie" as const }
+            : { name: `${z.name} · ${parkReferenz(bisher.id)}`, art: "geparkt" as const }),
+          testLink: null,
         };
-      if (stand.status === "bezahlt")
+      if (stand.status === "bezahlt" || stand.status === "belegFehlt")
         throw new TRPCError({ code: "CONFLICT", message: "Die Zahlung ist bereits kassiert." });
+    }
+    // Mit Mollie erscheint die Zahlung gleich in der Mollie-App (Tap to Pay).
+    if (mollie?.terminalId) {
+      const { zahlungId, testLink } = await karteMollie({
+        db: ctx.db,
+        praxisId: ctx.praxis.id,
+        mollie,
+        ziel: z.ziel,
+        betragCent: z.betragCent,
+        beschreibung: z.bezeichnung,
+      }).catch(alsTrpcFehler);
+      await protokollieren(
+        ctx,
+        "tap_to_pay",
+        z.ziel.terminId ? "termin" : "honorarnote",
+        z.ziel.terminId ?? z.ziel.honorarnoteId,
+        { zahlung: zahlungId, betragCent: z.betragCent, test: mollie.test },
+      );
+      return {
+        zahlungId,
+        betragCent: z.betragCent,
+        name: mollie.terminalName ?? "Tap to Pay",
+        art: "mollie" as const,
+        testLink,
+      };
     }
     const { zahlungId, name } = await parken({
       db: ctx.db,
@@ -393,7 +432,13 @@ export const zahlungenRouter = router({
       z.ziel.terminId ?? z.ziel.honorarnoteId,
       { zahlung: zahlungId, betragCent: z.betragCent },
     );
-    return { zahlungId, betragCent: z.betragCent, name };
+    return {
+      zahlungId,
+      betragCent: z.betragCent,
+      name,
+      art: "geparkt" as const,
+      testLink: null,
+    };
   }),
 
   /** Stand einer geparkten Zahlung; kassiert die Praxis sie in der helloCash-App, wird sie bezahlt. */
@@ -401,7 +446,12 @@ export const zahlungenRouter = router({
     const konto = await kontoPflicht(ctx);
     const zahlung = await geparkteZahlung(ctx, input.zahlungId);
     const vorher = zahlung.status;
-    const stand = await geparktAbgleichen(ctx.db, konto, zahlung).catch(alsTrpcFehler);
+    const stand = await geparktAbgleichen(
+      ctx.db,
+      konto,
+      zahlung,
+      await mollieKontoLaden(ctx.db, ctx.praxis),
+    ).catch(alsTrpcFehler);
     if (vorher === "offen" && stand.status === "bezahlt")
       await protokollieren(
         ctx,
@@ -414,14 +464,18 @@ export const zahlungenRouter = router({
           zahlungsart: stand.beleg.zahlungsart,
         },
       );
-    return stand.status === "bezahlt"
-      ? {
-          status: stand.status,
-          betragCent: zahlung.betragCent,
-          zahlungsart: stand.beleg.zahlungsart,
-          belegNummer: stand.beleg.nummer,
-        }
-      : { status: stand.status, betragCent: zahlung.betragCent };
+    const art = zahlung.mollieId ? ("mollie" as const) : ("geparkt" as const);
+    if (stand.status === "bezahlt")
+      return {
+        status: stand.status,
+        art,
+        betragCent: zahlung.betragCent,
+        zahlungsart: stand.beleg.zahlungsart,
+        belegNummer: stand.beleg.nummer,
+      };
+    if (stand.status === "belegFehlt")
+      return { status: stand.status, art, betragCent: zahlung.betragCent, meldung: stand.meldung };
+    return { status: stand.status, art, betragCent: zahlung.betragCent };
   }),
 
   /**
@@ -433,7 +487,12 @@ export const zahlungenRouter = router({
     .mutation(async ({ ctx, input }) => {
       const konto = await kontoPflicht(ctx);
       const zahlung = await geparkteZahlung(ctx, input.zahlungId);
-      await geparkteVerwerfen(ctx.db, konto, [zahlung]).catch(alsTrpcFehler);
+      await geparkteVerwerfen(
+        ctx.db,
+        konto,
+        [zahlung],
+        await mollieKontoLaden(ctx.db, ctx.praxis),
+      ).catch(alsTrpcFehler);
       await protokollieren(
         ctx,
         "park_zurueckgezogen",
@@ -442,4 +501,96 @@ export const zahlungenRouter = router({
         { zahlung: zahlung.id },
       );
     }),
+
+  /** Einstellungen für Tap to Pay über Mollie, nur für den Inhaber. Der Schlüssel bleibt am Server. */
+  mollieEinstellungen: inhaberIn.query(async ({ ctx }) => {
+    const m = await mollieKontoLaden(ctx.db, ctx.praxis);
+    const geraete = m
+      ? await mollieClient(m.schluessel)
+          .geraete()
+          .catch(() => [])
+      : [];
+    return {
+      eingerichtet: m !== null,
+      test: m?.test ?? false,
+      terminalId: m?.terminalId ?? null,
+      terminalName: m?.terminalName ?? null,
+      geraete,
+    };
+  }),
+
+  /**
+   * Prüft den Mollie-Schlüssel (Geräte abrufen) und speichert ihn. Gibt es genau ein Gerät, wird es
+   * gleich gewählt; sonst danach in den Einstellungen.
+   */
+  mollieSpeichern: inhaberIn
+    .input(
+      z.object({
+        /** Leer: bisherigen Schlüssel behalten. */
+        schluessel: geheim.optional(),
+        terminalId: z.string().trim().max(100).optional(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const id = ctx.praxis.id;
+      const bisher = await mollieKontoLaden(ctx.db, ctx.praxis);
+      const schluessel = input.schluessel || bisher?.schluessel;
+      if (!schluessel)
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Bitte den API-Schlüssel angeben." });
+      if (!/^(live|test)_\w+$/.test(schluessel))
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Der Mollie-API-Schlüssel beginnt mit live_ oder test_.",
+        });
+      const geraete = (await mollieClient(schluessel).geraete().catch(alsTrpcFehler)).filter(
+        (g) => g.aktiv,
+      );
+      const wunsch = input.terminalId || (input.schluessel ? undefined : bisher?.terminalId);
+      const geraet = wunsch
+        ? geraete.find((g) => g.id === wunsch)
+        : geraete.length === 1
+          ? geraete[0]
+          : undefined;
+      if (wunsch && !geraet)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Dieses Gerät gibt es bei Mollie nicht.",
+        });
+      const werte = {
+        apiKeyEnc: enc(ctx.praxis, "mollie_konten.api_key", id, schluessel),
+        terminalId: geraet?.id ?? null,
+        terminalName: geraet?.name ?? null,
+        geaendertAm: new Date(),
+      };
+      await ctx.db
+        .insert(schema.mollieKonten)
+        .values({ praxisId: id, ...werte })
+        .onConflictDoUpdate({ target: schema.mollieKonten.praxisId, set: werte });
+      await protokollieren(ctx, "mollie_eingerichtet", "praxis", id, {
+        schluesselNeu: Boolean(input.schluessel),
+        geraet: Boolean(geraet),
+      });
+      return { geraete: geraete.length, gewaehlt: geraet?.name ?? null };
+    }),
+
+  mollieTrennen: inhaberIn.mutation(async ({ ctx }) => {
+    const [offen] = await ctx.db
+      .select({ id: schema.zahlungen.id })
+      .from(schema.zahlungen)
+      .where(
+        and(
+          eq(schema.zahlungen.praxisId, ctx.praxis.id),
+          eq(schema.zahlungen.status, "offen"),
+          isNotNull(schema.zahlungen.mollieId),
+        ),
+      )
+      .limit(1);
+    if (offen)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Es ist noch eine Kartenzahlung offen. Bitte erst kassieren oder zurückziehen.",
+      });
+    await ctx.db.delete(schema.mollieKonten).where(eq(schema.mollieKonten.praxisId, ctx.praxis.id));
+    await protokollieren(ctx, "mollie_getrennt", "praxis", ctx.praxis.id);
+  }),
 });

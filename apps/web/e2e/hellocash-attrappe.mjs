@@ -4,6 +4,9 @@
  * damit Tests prüfen können, dass keine Namen oder Diagnosen hinausgehen.
  * POST /_app-kassieren spielt die helloCash-App nach: kassiert den zuletzt geparkten Beleg mit
  * Tap to Pay.
+ *
+ * Unter /mollie liegt eine nachgebaute Mollie-API v2 (Schlüssel „test_mollie“) mit einem Handy
+ * als Gerät; POST /_mollie-bezahlt spielt die Mollie-App nach (letzte Zahlung bezahlt).
  */
 import { createServer } from "node:http";
 
@@ -11,6 +14,7 @@ const port = Number(process.argv[2] ?? 3101);
 const anfragen = [];
 const belege = new Map();
 const geparkt = new Map();
+const mollie = new Map();
 let naechsteId = 1000;
 
 createServer(async (req, res) => {
@@ -36,8 +40,37 @@ createServer(async (req, res) => {
     });
     return json(200, { id: belegId });
   }
+  if (url.pathname === "/_mollie-bezahlt") {
+    const z = [...mollie.values()].at(-1);
+    if (!z) return json(404, {});
+    z.status = "paid";
+    z.details = { cardFunding: "debit" };
+    return json(200, { id: z.id });
+  }
   const body = roh ? JSON.parse(roh) : undefined;
   anfragen.push({ methode: req.method, pfad: url.pathname, body });
+  if (url.pathname.startsWith("/mollie/")) {
+    if (req.headers.authorization !== "Bearer test_mollie")
+      return json(401, { status: 401, title: "Unauthorized Request" });
+    if (req.method === "GET" && url.pathname === "/mollie/v2/terminals")
+      return json(200, {
+        _embedded: {
+          terminals: [{ id: "term_handy", description: "iPhone Praxis", status: "active" }],
+        },
+      });
+    if (req.method === "POST" && url.pathname === "/mollie/v2/payments") {
+      const id = `tr_${naechsteId++}`;
+      mollie.set(id, { id, status: "open", ...body });
+      return json(201, mollie.get(id));
+    }
+    const zahlung = url.pathname.match(/^\/mollie\/v2\/payments\/(tr_\d+)$/);
+    if (zahlung && mollie.has(zahlung[1])) {
+      const z = mollie.get(zahlung[1]);
+      if (req.method === "DELETE") z.status = "canceled";
+      return json(200, z);
+    }
+    return json(404, { status: 404, title: "Not Found" });
+  }
   if (req.headers.authorization !== "Bearer hc_test")
     return json(401, { error: { code: "unauthenticated", message: "Unauthenticated." } });
   if (req.method === "GET" && url.pathname === "/employees")
