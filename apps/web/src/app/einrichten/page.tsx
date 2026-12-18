@@ -3,12 +3,25 @@ import { AuthRahmen } from "@/components/auth-rahmen";
 import { AnschriftFelder, Feld, Formular } from "@/components/formular";
 import { praxisAnlegen } from "@/server/aktionen";
 import { api } from "@/server/lumiva";
+import { AbmeldenKnopf } from "./abmelden-knopf";
 
 export default async function Einrichten() {
-  const { benutzer, praxis } = await (await api()).praxis.ich();
+  const lumiva = await api();
+  const { benutzer, praxis } = await lumiva.praxis.ich();
   if (!benutzer) redirect("/anmelden");
   if (!benutzer.zweiFaktor) redirect("/zwei-faktor");
   if (praxis) redirect("/");
+  // Neue Praxen nur bei der Ersteinrichtung des Servers; danach kein Formular mehr.
+  if (!(await lumiva.praxis.anlegenMoeglich())) {
+    return (
+      <AuthRahmen
+        titel={`Hallo, ${benutzer.name}`}
+        text="Dein Konto gehört noch zu keiner Praxis. Auf diesem Server lassen sich keine weiteren Praxen anlegen. Bitte wende dich an den Inhaber der Praxis."
+      >
+        <AbmeldenKnopf />
+      </AuthRahmen>
+    );
+  }
   return (
     <AuthRahmen
       breit

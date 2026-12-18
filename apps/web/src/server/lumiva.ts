@@ -94,7 +94,13 @@ export function dienste(): Promise<Dienste> {
 
 export async function kontextAus(h: Headers) {
   const { db, auth, hauptschluessel } = await dienste();
-  return kontextErstellen({ db, auth, headers: h, hauptschluessel });
+  return kontextErstellen({
+    db,
+    auth,
+    headers: h,
+    hauptschluessel,
+    weiterePraxen: REGISTRIERUNG_OFFEN,
+  });
 }
 
 /** tRPC-Aufrufer für Server-Komponenten und Server-Aktionen, mit der Sitzung der aktuellen Anfrage. */

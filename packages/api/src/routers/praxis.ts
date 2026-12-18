@@ -1,4 +1,4 @@
-import { schema } from "@lumiva/db";
+import { type Datenbank, schema } from "@lumiva/db";
 import { datenschluesselVerpacken, neuerSchluessel } from "@lumiva/db/crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq } from "drizzle-orm";
@@ -37,6 +37,16 @@ const praxisEingabe = praxisDaten.extend({
   berufsbezeichnung: z.string().trim().max(120).optional(),
 });
 
+/**
+ * Eine Praxis lässt sich nur bei der Ersteinrichtung anlegen, solange es auf dem Server noch
+ * keine gibt (wie „Konto erstellen“). `offen`: weitere erlaubt, nur für Tests.
+ */
+export async function praxisAnlegenMoeglich(db: Datenbank, offen = false): Promise<boolean> {
+  if (offen) return true;
+  const [vorhanden] = await db.select({ id: schema.praxen.id }).from(schema.praxen).limit(1);
+  return !vorhanden;
+}
+
 export const praxisRouter = router({
   /** Wer bin ich, und habe ich schon eine Praxis? Öffentlich, damit die Oberfläche weiß, was sie zeigen soll. */
   ich: oeffentlich.query(({ ctx }) => ({
@@ -46,9 +56,18 @@ export const praxisRouter = router({
       : null,
   })),
 
+  /** Ob sich hier eine Praxis anlegen lässt (nur bei der Ersteinrichtung des Servers). */
+  anlegenMoeglich: angemeldet.query(({ ctx }) => praxisAnlegenMoeglich(ctx.db, ctx.weiterePraxen)),
+
   anlegen: angemeldet.input(praxisEingabe).mutation(async ({ ctx, input }) => {
     if (ctx.praxis)
       throw new TRPCError({ code: "CONFLICT", message: "Du hast bereits eine Praxis." });
+    if (!(await praxisAnlegenMoeglich(ctx.db, ctx.weiterePraxen))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Auf diesem Server lassen sich keine weiteren Praxen anlegen.",
+      });
+    }
     const id = crypto.randomUUID();
     await ctx.db.transaction(async (tx) => {
       await tx.insert(schema.praxen).values({

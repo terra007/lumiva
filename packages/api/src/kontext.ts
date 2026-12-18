@@ -10,10 +10,11 @@ export async function kontextErstellen(opts: {
   auth: Auth;
   headers: Headers;
   hauptschluessel: Buffer;
+  weiterePraxen?: boolean;
 }): Promise<Kontext> {
-  const { db, auth, headers, hauptschluessel } = opts;
+  const { db, auth, headers, hauptschluessel, weiterePraxen } = opts;
   const sitzung = await auth.api.getSession({ headers });
-  if (!sitzung) return { db, benutzer: null, praxis: null, hauptschluessel };
+  if (!sitzung) return { db, benutzer: null, praxis: null, hauptschluessel, weiterePraxen };
 
   const benutzer = {
     id: sitzung.user.id,
@@ -33,11 +34,12 @@ export async function kontextErstellen(opts: {
     .where(eq(schema.mitgliedschaften.benutzerId, benutzer.id))
     .limit(1);
 
-  if (!zeile) return { db, benutzer, praxis: null, hauptschluessel };
+  if (!zeile) return { db, benutzer, praxis: null, hauptschluessel, weiterePraxen };
   return {
     db,
     benutzer,
     hauptschluessel,
+    weiterePraxen,
     praxis: {
       id: zeile.id,
       name: zeile.name,
