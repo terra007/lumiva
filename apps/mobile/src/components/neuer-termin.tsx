@@ -62,12 +62,14 @@ function Formular({
   const qc = useQueryClient();
   const patienten = useQuery(trpc.patienten.liste.queryOptions());
   const arten = useQuery(trpc.praxis.sitzungsarten.queryOptions());
+  const orte = useQuery(trpc.praxis.orte.queryOptions());
   const [patientId, setPatientId] = useState(vorschlag.patientId);
   const [suche, setSuche] = useState("");
   const [artId, setArtId] = useState<string>();
   const [datum, setDatum] = useState(vorschlag.datum);
   const [zeit, setZeit] = useState<string | null>(vorschlag.uhrzeit);
   const [anzahl, setAnzahl] = useState("1");
+  const [ort, setOrt] = useState<string>();
   const anlegen = useMutation(
     trpc.termine.anlegen.mutationOptions({
       onSuccess: () => {
@@ -77,9 +79,12 @@ function Formular({
     }),
   );
 
-  if (patienten.isPending || arten.isPending) return <Laden />;
+  if (patienten.isPending || arten.isPending || orte.isPending) return <Laden />;
   if (patienten.error) return <Fehler text={fehlerText(patienten.error)} />;
   if (arten.error) return <Fehler text={fehlerText(arten.error)} />;
+  if (orte.error) return <Fehler text={fehlerText(orte.error)} />;
+  // Hat die Praxis Orte, ist einer Pflicht (wie in der Web-App).
+  const ortFehlt = orte.data.length > 0 && !ort;
   if (patienten.data.length === 0)
     return (
       <ThemedText type="small" themeColor="textSecondary">
@@ -158,13 +163,25 @@ function Formular({
       <Etikett text="Uhrzeit" />
       <UhrzeitFeld anfang={vorschlag.uhrzeit} aendern={setZeit} />
 
+      {orte.data.length > 0 && (
+        <>
+          <Etikett text="Ort" />
+          <Chips
+            beschriftung="Ort"
+            optionen={orte.data.map((o) => ({ wert: o, text: o }))}
+            wert={ort}
+            aendern={setOrt}
+          />
+        </>
+      )}
+
       <Etikett text="Wiederholen" />
       <Chips beschriftung="Wiederholen" optionen={WIEDERHOLEN} wert={anzahl} aendern={setAnzahl} />
 
       {anlegen.error && <Fehler text={fehlerText(anlegen.error)} />}
       <Knopf
         text="Termin anlegen"
-        deaktiviert={!patient || !art || !zeit || anlegen.isPending}
+        deaktiviert={!patient || !art || !zeit || ortFehlt || anlegen.isPending}
         onPress={() => {
           if (!patient || !art || !zeit) return;
           anlegen.mutate({
@@ -172,6 +189,7 @@ function Formular({
             sitzungsartId: art.id,
             beginn: wienZuDate(datum, zeit),
             anzahl: Number(anzahl),
+            ort: ort ?? null,
           });
         }}
       />

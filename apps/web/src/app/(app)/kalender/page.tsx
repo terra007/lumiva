@@ -675,7 +675,9 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                     step={300}
                   />
                 </div>
-                {orte.length > 0 && <Auswahl name="ort" label="Ort" optionen={ortOptionen(orte)} />}
+                {orte.length > 0 && (
+                  <Auswahl name="ort" label="Ort" pflicht wert="" optionen={ortOptionen(orte)} />
+                )}
                 <Auswahl
                   name="anzahl"
                   label="Wiederholen"
@@ -700,17 +702,19 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
 }
 
 /**
- * Orte zur Auswahl; leer heißt „ohne Ort“. Ein inzwischen entfernter Ort bleibt wählbar,
- * damit Speichern ihn nicht still löscht.
+ * Orte zur Auswahl. Der Ort ist Pflicht: Die leere erste Zeile „Bitte wählen“ lässt sich nicht
+ * speichern (required). Ein inzwischen entfernter Ort bleibt wählbar, damit Speichern ihn
+ * nicht still löscht.
  */
 function ortOptionen(orte: string[], aktuell?: string | null) {
   const liste = aktuell && !orte.includes(aktuell) ? [...orte, aktuell] : orte;
-  return [{ wert: "", text: "Ohne Ort" }, ...liste.map((o) => ({ wert: o, text: o }))];
+  const optionen = liste.map((o) => ({ wert: o, text: o }));
+  return aktuell ? optionen : [{ wert: "", text: "Bitte wählen …" }, ...optionen];
 }
 
 function OrtWahl({ orte, wert }: { orte: string[]; wert?: string | null }) {
   return (
-    <select name="ort" defaultValue={wert ?? ""} aria-label="Ort" className="eingabe">
+    <select name="ort" defaultValue={wert ?? ""} required aria-label="Ort" className="eingabe">
       {ortOptionen(orte, wert).map((o) => (
         <option key={o.wert} value={o.wert}>
           {o.text}

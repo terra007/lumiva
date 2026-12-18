@@ -119,13 +119,13 @@ export default async function Uebersicht() {
                       </span>
                       {laeuft && <span className="text-akzent-text text-xs">läuft gerade</span>}
                     </span>
-                    <span className="flex min-w-0 flex-1 flex-col sm:min-w-36">
-                      <Link href={`/patienten/${t.patientId}`} className="verweis truncate">
-                        {t.patientName}
-                      </Link>
-                      <span className="flex min-w-0 items-center gap-2 text-muted text-xs">
-                        <span className="truncate">{t.sitzungsart}</span>
-                        <OrtAngabe ort={t.ort} orte={orte} />
+                    <span className="flex min-w-0 flex-1 items-center gap-2.5 sm:min-w-36">
+                      <OrtAngabe ort={t.ort} orte={orte} rund />
+                      <span className="flex min-w-0 flex-col">
+                        <Link href={`/patienten/${t.patientId}`} className="verweis truncate">
+                          {t.patientName}
+                        </Link>
+                        <span className="truncate text-muted text-xs">{t.sitzungsart}</span>
                       </span>
                     </span>
                     <span className="col-start-2 flex items-center gap-2">
