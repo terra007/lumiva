@@ -2,12 +2,15 @@
  * Nachgebaute helloCash-API v2 für die Ende-zu-Ende-Tests (https://myhellocash.com/docs/api).
  * Antwortet nur auf das Token „hc_test“ und merkt sich alle Anfragen; GET /_anfragen liefert sie,
  * damit Tests prüfen können, dass keine Namen oder Diagnosen hinausgehen.
+ * POST /_app-kassieren spielt die helloCash-App nach: kassiert den zuletzt geparkten Beleg mit
+ * Tap to Pay.
  */
 import { createServer } from "node:http";
 
 const port = Number(process.argv[2] ?? 3101);
 const anfragen = [];
 const belege = new Map();
+const geparkt = new Map();
 let naechsteId = 1000;
 
 createServer(async (req, res) => {
@@ -19,6 +22,20 @@ createServer(async (req, res) => {
     res.end(JSON.stringify(daten));
   };
   if (url.pathname === "/_anfragen") return json(200, anfragen);
+  if (url.pathname === "/_app-kassieren") {
+    const [id, g] = [...geparkt].at(-1) ?? [];
+    if (!g) return json(404, { error: { code: "not_found" } });
+    geparkt.delete(id);
+    const belegId = naechsteId++;
+    const brutto = g.items.reduce((s, p) => s + p.price * p.quantity, 0);
+    belege.set(belegId, {
+      status: "completed",
+      gross_total: brutto,
+      items: g.items.map((i) => ({ name: i.name })),
+      payment_methods: [{ name: "Mollie Tap to Pay", total: brutto }],
+    });
+    return json(200, { id: belegId });
+  }
   const body = roh ? JSON.parse(roh) : undefined;
   anfragen.push({ methode: req.method, pfad: url.pathname, body });
   if (req.headers.authorization !== "Bearer hc_test")
@@ -35,6 +52,34 @@ createServer(async (req, res) => {
         status: "active",
         sort: i,
       })),
+    });
+  if (req.method === "POST" && url.pathname === "/parked-invoices") {
+    const id = naechsteId++;
+    geparkt.set(id, { name: body.name, items: body.items });
+    return json(201, { data: { id, name: body.name, positions_count: body.items.length } });
+  }
+  const park = url.pathname.match(/^\/parked-invoices\/(\d+)(\/discard)?$/);
+  if (park) {
+    const id = Number(park[1]);
+    if (!geparkt.has(id))
+      return json(404, { error: { code: "not_found", message: "Parked invoice not found" } });
+    if (park[2]) geparkt.delete(id);
+    return json(200, { data: { id, name: geparkt.get(id)?.name } });
+  }
+  if (req.method === "GET" && url.pathname === "/invoices")
+    return json(200, {
+      data: [...belege]
+        .filter(([, b]) => b.gross_total !== undefined)
+        .map(([id, b]) => ({ id, gross_total: b.gross_total, status: b.status })),
+    });
+  const einzeln = url.pathname.match(/^\/invoices\/(\d+)$/);
+  if (req.method === "GET" && einzeln && belege.has(Number(einzeln[1])))
+    return json(200, {
+      data: {
+        id: Number(einzeln[1]),
+        invoice_number: `T-${einzeln[1]}`,
+        ...belege.get(Number(einzeln[1])),
+      },
     });
   if (req.method === "POST" && url.pathname === "/invoices") {
     const id = naechsteId++;

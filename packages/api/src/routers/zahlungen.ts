@@ -1,7 +1,13 @@
 import { schema } from "@lumiva/db";
-import { formatDatum, formatHonorarnoteNummer, kassierbar, wienDatum } from "@lumiva/domain";
+import {
+  formatDatum,
+  formatHonorarnoteNummer,
+  kassierbar,
+  wienDatum,
+  wienZeit,
+} from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { HellocashFehler, hellocashClient, ZAHLUNGSARTEN } from "../hellocash";
 import { patientenFilter } from "../sichtbarkeit";
@@ -9,10 +15,15 @@ import { inhaberIn, inPraxis, router } from "../trpc";
 import { enc, protokollieren } from "../werkzeuge";
 import {
   bezahlteSitzungen,
+  geparktAbgleichen,
+  geparkteVerwerfen,
+  geparkteZahlungen,
   type HellocashKonto,
   hellocashKontoLaden,
   kassieren,
   offenCent,
+  parken,
+  parkReferenz,
   termineAufNote,
   type Ziel,
 } from "../zahlungen";
@@ -98,6 +109,52 @@ async function offeneSitzung(ctx: Ctx & PraxisCtx, id: string, abschliessen: boo
   const betragCent = k.betragCent;
   return { termin: t, betragCent };
 }
+
+/**
+ * Was kassiert wird: eine Sitzung gleich danach oder der offene Rest einer Honorarnote.
+ * Auf dem Beleg nur Datum bzw. Nummer der Note, nichts über Person oder Behandlung.
+ */
+async function kassierZiel(
+  ctx: Ctx & PraxisCtx,
+  input: { terminId: string; abschliessen: boolean } | { honorarnoteId: string },
+) {
+  if ("terminId" in input) {
+    const s = await offeneSitzung(ctx, input.terminId, input.abschliessen);
+    const datum = formatDatum(wienDatum(s.termin.beginn));
+    return {
+      ziel: { honorarnoteId: null, terminId: s.termin.id } satisfies Ziel as Ziel,
+      betragCent: s.betragCent,
+      bezeichnung: `Honorar Sitzung ${datum}`,
+      text: `Sitzung vom ${datum}`,
+      name: `Sitzung ${datum.slice(0, 6)} ${wienZeit(s.termin.beginn)}`,
+    };
+  }
+  const note = await offeneNote(ctx, input.honorarnoteId);
+  const nummer = formatHonorarnoteNummer(note.jahr, note.laufendeNummer);
+  const betragCent = await offenCent(ctx.db, note);
+  if (betragCent === 0)
+    throw new TRPCError({ code: "CONFLICT", message: "Die Honorarnote ist bereits bezahlt." });
+  return {
+    ziel: { honorarnoteId: note.id, terminId: null } satisfies Ziel as Ziel,
+    betragCent,
+    bezeichnung: `Honorar lt. Honorarnote ${nummer}`,
+    text: `Honorarnote ${nummer}`,
+    name: `Honorarnote ${nummer}`,
+  };
+}
+
+function geparkteFuer(ctx: Ctx & PraxisCtx, ziel: Ziel) {
+  return geparkteZahlungen(
+    ctx.db,
+    ctx.praxis.id,
+    ziel.terminId ? { terminIds: [ziel.terminId] } : { honorarnoteId: ziel.honorarnoteId ?? "" },
+  );
+}
+
+const zielEingabe = z.union([
+  z.object({ terminId: z.uuid(), abschliessen: z.boolean().default(false) }),
+  z.object({ honorarnoteId: z.uuid() }),
+]);
 
 const geheim = z.string().trim().max(2000);
 const zahlungsart = z.enum(ZAHLUNGSARTEN);
@@ -206,31 +263,7 @@ export const zahlungenRouter = router({
     .mutation(async ({ ctx, input }) => {
       // Zuerst prüfen, damit „Erledigt · kassieren“ ohne Kasse nichts am Termin ändert.
       const konto = await kontoPflicht(ctx);
-      let ziel: Ziel;
-      let betragCent: number;
-      let bezeichnung: string;
-      let text: string;
-      if ("terminId" in input) {
-        const s = await offeneSitzung(ctx, input.terminId, input.abschliessen);
-        const datum = formatDatum(wienDatum(s.termin.beginn));
-        ziel = { honorarnoteId: null, terminId: s.termin.id };
-        betragCent = s.betragCent;
-        // Auf dem Beleg nur das Datum, nichts über Person oder Behandlung.
-        bezeichnung = `Honorar Sitzung ${datum}`;
-        text = `Sitzung vom ${datum}`;
-      } else {
-        const note = await offeneNote(ctx, input.honorarnoteId);
-        const nummer = formatHonorarnoteNummer(note.jahr, note.laufendeNummer);
-        ziel = { honorarnoteId: note.id, terminId: null };
-        betragCent = await offenCent(ctx.db, note);
-        bezeichnung = `Honorar lt. Honorarnote ${nummer}`;
-        text = `Honorarnote ${nummer}`;
-        if (betragCent === 0)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "Die Honorarnote ist bereits bezahlt.",
-          });
-      }
+      const { ziel, betragCent, bezeichnung, text } = await kassierZiel(ctx, input);
       // Doppelklick: Wird gerade dafür gebucht, nicht noch einmal.
       const [laeuft] = await ctx.db
         .select({ id: schema.zahlungen.id })
@@ -242,11 +275,14 @@ export const zahlungenRouter = router({
               ? eq(schema.zahlungen.terminId, ziel.terminId)
               : eq(schema.zahlungen.honorarnoteId, ziel.honorarnoteId),
             eq(schema.zahlungen.status, "offen"),
+            isNull(schema.zahlungen.geparktId),
             gt(schema.zahlungen.erstelltAm, new Date(Date.now() - 60_000)),
           ),
         );
       if (laeuft)
         throw new TRPCError({ code: "CONFLICT", message: "Wird gerade kassiert, einen Moment." });
+      // Liegt der Beleg schon für Tap to Pay in helloCash, dort verwerfen (z. B. doch bar).
+      await geparkteVerwerfen(ctx.db, konto, await geparkteFuer(ctx, ziel)).catch(alsTrpcFehler);
 
       const { zahlungId, beleg } = await kassieren({
         db: ctx.db,
@@ -274,4 +310,77 @@ export const zahlungenRouter = router({
         test: konto.testmodus,
       };
     }),
+
+  /**
+   * Karte mit Tap to Pay: parkt den Beleg in helloCash. Die Praxis öffnet ihn in der helloCash-App
+   * unter „Geparkt“ und kassiert ihn dort mit Mollie Tap to Pay. Ist schon einer geparkt und noch
+   * offen, bleibt es bei diesem.
+   */
+  parken: inPraxis.input(zielEingabe).mutation(async ({ ctx, input }) => {
+    const konto = await kontoPflicht(ctx);
+    const z = await kassierZiel(ctx, input);
+    for (const bisher of await geparkteFuer(ctx, z.ziel)) {
+      const stand = await geparktAbgleichen(ctx.db, konto, bisher).catch(alsTrpcFehler);
+      if (stand.status === "offen")
+        return {
+          zahlungId: bisher.id,
+          betragCent: bisher.betragCent,
+          name: `${z.name} · ${parkReferenz(bisher.id)}`,
+        };
+      if (stand.status === "bezahlt")
+        throw new TRPCError({ code: "CONFLICT", message: "Die Zahlung ist bereits kassiert." });
+    }
+    const { zahlungId, name } = await parken({
+      db: ctx.db,
+      praxisId: ctx.praxis.id,
+      konto,
+      ziel: z.ziel,
+      betragCent: z.betragCent,
+      name: z.name,
+      bezeichnung: z.bezeichnung,
+    }).catch(alsTrpcFehler);
+    await protokollieren(
+      ctx,
+      "geparkt",
+      z.ziel.terminId ? "termin" : "honorarnote",
+      z.ziel.terminId ?? z.ziel.honorarnoteId,
+      { zahlung: zahlungId, betragCent: z.betragCent },
+    );
+    return { zahlungId, betragCent: z.betragCent, name };
+  }),
+
+  /** Stand einer geparkten Zahlung; kassiert die Praxis sie in der helloCash-App, wird sie bezahlt. */
+  geparkt: inPraxis.input(z.object({ zahlungId: z.uuid() })).query(async ({ ctx, input }) => {
+    const konto = await kontoPflicht(ctx);
+    const [zahlung] = await ctx.db
+      .select()
+      .from(schema.zahlungen)
+      .where(
+        and(eq(schema.zahlungen.praxisId, ctx.praxis.id), eq(schema.zahlungen.id, input.zahlungId)),
+      );
+    if (!zahlung?.geparktId)
+      throw new TRPCError({ code: "NOT_FOUND", message: "Zahlung nicht gefunden." });
+    const vorher = zahlung.status;
+    const stand = await geparktAbgleichen(ctx.db, konto, zahlung).catch(alsTrpcFehler);
+    if (vorher === "offen" && stand.status === "bezahlt")
+      await protokollieren(
+        ctx,
+        "kassiert",
+        zahlung.terminId ? "termin" : "honorarnote",
+        zahlung.terminId ?? zahlung.honorarnoteId,
+        {
+          zahlung: zahlung.id,
+          betragCent: zahlung.betragCent,
+          zahlungsart: stand.beleg.zahlungsart,
+        },
+      );
+    return stand.status === "bezahlt"
+      ? {
+          status: stand.status,
+          betragCent: zahlung.betragCent,
+          zahlungsart: stand.beleg.zahlungsart,
+          belegNummer: stand.beleg.nummer,
+        }
+      : { status: stand.status, betragCent: zahlung.betragCent };
+  }),
 });

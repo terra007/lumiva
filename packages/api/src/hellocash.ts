@@ -5,11 +5,15 @@ import type { Zahlungsart } from "@lumiva/domain";
  * (https://myhellocash.com/docs/api). Belege werden dort RKSV-konform signiert.
  *
  * - Beleg anlegen: POST /invoices (Beträge brutto in Euro, Steuersatz in Prozent)
+ * - Karte mit Tap to Pay: POST /parked-invoices parkt den Beleg; die Praxis öffnet ihn in der
+ *   helloCash-App unter „Geparkt“ und kassiert dort mit Mollie Tap to Pay. Danach gibt es ihn
+ *   nicht mehr als geparkt (GET /parked-invoices/{id} → 404), sondern als Beleg (GET /invoices).
  * - Beleg stornieren: POST /invoices/{id}/cancellation
  * - Mitarbeiter (Kassier) und Steuersätze zum Einrichten: GET /employees, GET /tax-rates
  *
  * Das API-Token legt der Inhaber im helloCash-Backoffice unter Einstellungen → helloCash API an,
- * mit den Berechtigungen invoices:write, employees:read und tax_rates:read.
+ * mit den Berechtigungen invoices:write, employees:read und tax_rates:read, für Tap to Pay
+ * zusätzlich invoices:read, parked_invoices:read und parked_invoices:write.
  *
  * An helloCash gehen nur Betrag, Datum bzw. Nummer der Honorarnote. Nie Namen, Diagnosen oder
  * andere Gesundheitsdaten, auch nicht in Fehlermeldungen.
@@ -65,6 +69,9 @@ export type Beleg = {
 };
 
 export type Mitarbeiter = { id: number; name: string };
+
+/** Beleg, der aus einem geparkten Beleg wurde, nachdem ihn die Praxis in helloCash kassiert hat. */
+export type KassierterBeleg = { id: number; nummer: string | null; zahlungsart: string };
 
 export function hellocashClient(token: string, abruf: Abruf = fetch) {
   async function anfrage<T>(methode: "GET" | "POST", pfad: string, inhalt?: unknown): Promise<T> {
@@ -161,6 +168,84 @@ export function hellocashClient(token: string, abruf: Abruf = fetch) {
         link: /^https?:\/\//.test(r.output?.link ?? "") ? (r.output?.link ?? null) : null,
         qr: r.output?.qr ?? null,
       };
+    },
+
+    /**
+     * Parkt einen Beleg mit einer Position, zum Kassieren in der helloCash-App (Tap to Pay).
+     * Parken zählt in Österreich schon für das Datenerfassungsprotokoll: nicht wiederholen,
+     * wenn die Antwort ausbleibt.
+     */
+    async parken(b: {
+      name: string;
+      bezeichnung: string;
+      betragCent: number;
+      steuersatz: number;
+    }): Promise<number> {
+      const r = await anfrage<{ data: { id: number } }>("POST", "/parked-invoices", {
+        name: b.name,
+        items: [
+          {
+            name: b.bezeichnung,
+            quantity: 1,
+            price: centZuEuro(b.betragCent),
+            tax_rate: b.steuersatz,
+          },
+        ],
+      });
+      return r.data.id;
+    },
+
+    /** Ob der geparkte Beleg noch offen ist; nach dem Kassieren oder Verwerfen gibt es ihn nicht mehr. */
+    async geparktOffen(id: number): Promise<boolean> {
+      try {
+        await anfrage("GET", `/parked-invoices/${id}`);
+        return true;
+      } catch (e) {
+        if (e instanceof HellocashFehler && e.status === 404) return false;
+        throw e;
+      }
+    },
+
+    /** Verwirft einen geparkten Beleg, etwa wenn doch bar bezahlt wird. Schon weg: kein Fehler. */
+    async parkVerwerfen(id: number): Promise<void> {
+      try {
+        await anfrage("POST", `/parked-invoices/${id}/discard`, {});
+      } catch (e) {
+        if (!(e instanceof HellocashFehler && e.status === 404)) throw e;
+      }
+    },
+
+    /**
+     * Sucht den Beleg, der aus einem geparkten Beleg wurde: am selben Tag oder danach gebucht,
+     * gleicher Betrag, und eine Position trägt die Referenz aus LUMIVA im Namen.
+     */
+    async belegZuReferenz(s: {
+      ab: string;
+      betragCent: number;
+      referenz: string;
+    }): Promise<KassierterBeleg | null> {
+      const liste = await anfrage<{ data: { id: number; gross_total: number }[] }>(
+        "GET",
+        `/invoices?status=completed&from=${s.ab}&limit=100`,
+      );
+      for (const kandidat of liste.data) {
+        if (euroZuCent(kandidat.gross_total) !== s.betragCent) continue;
+        const { data } = await anfrage<{
+          data: {
+            id: number;
+            invoice_number: string | null;
+            items: { name: string }[];
+            payment_methods: { name: string }[];
+          };
+        }>("GET", `/invoices/${kandidat.id}`);
+        if (data.items.some((i) => i.name.includes(s.referenz)))
+          return {
+            id: data.id,
+            nummer: data.invoice_number,
+            zahlungsart: data.payment_methods[0]?.name ?? "Karte",
+          };
+      }
+      return null;
     },
 
     async belegStornieren(id: number, s: { kassierId: number | null; grund: string }) {

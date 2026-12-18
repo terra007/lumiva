@@ -1,0 +1,1 @@
+ALTER TABLE "zahlungen" ADD COLUMN "geparkt_id" integer;

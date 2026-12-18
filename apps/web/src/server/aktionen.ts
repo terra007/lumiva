@@ -365,6 +365,43 @@ export async function kassieren(
   }
 }
 
+export type ParkErgebnis =
+  | { fehler: string }
+  | { fehler?: undefined; zahlungId: string; name: string; betragCent: number };
+
+/** Karte mit Tap to Pay: parkt den Beleg in helloCash, zum Kassieren in der helloCash-App. */
+export async function parken(ziel: KassierZiel): Promise<ParkErgebnis> {
+  try {
+    return await (await api()).zahlungen.parken(ziel);
+  } catch (e) {
+    unstable_rethrow(e);
+    return { fehler: fehlertext(e) ?? "Etwas ist schiefgelaufen. Bitte versuche es erneut." };
+  }
+}
+
+export type ParkStand =
+  | { status: "offen" | "verworfen"; fehler?: undefined }
+  | { status: "bezahlt"; zahlungsart: string; belegNummer: string | null; fehler?: undefined }
+  | { status?: undefined; fehler: string };
+
+/** Ob der geparkte Beleg in der helloCash-App schon kassiert (oder verworfen) wurde. */
+export async function geparktStand(zahlungId: string): Promise<ParkStand> {
+  try {
+    const stand = await (await api()).zahlungen.geparkt({ zahlungId });
+    return stand.status === "bezahlt"
+      ? { status: "bezahlt", zahlungsart: stand.zahlungsart, belegNummer: stand.belegNummer }
+      : { status: stand.status };
+  } catch (e) {
+    unstable_rethrow(e);
+    return { fehler: fehlertext(e) ?? "helloCash ist gerade nicht erreichbar." };
+  }
+}
+
+/** „Erledigt“ ohne Formular, für den Ablauf „Erledigt → wie wird bezahlt?“. */
+export async function terminErledigt(id: string): Promise<Ergebnis> {
+  return ausfuehren(async () => (await api()).termine.status({ id, status: "erledigt" }));
+}
+
 // Aufgaben
 
 export async function aufgabeAnlegen(_: Ergebnis, d: FormData): Promise<Ergebnis> {

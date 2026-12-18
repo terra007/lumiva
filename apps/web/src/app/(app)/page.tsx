@@ -1,11 +1,10 @@
 import { vorname } from "@lumiva/domain";
 import Link from "next/link";
-import { AktionsKnopf } from "@/components/formular";
+import { TerminBezahlen } from "@/components/kassieren";
 import { Kennzahl } from "@/components/kennzahl";
 import { OrtAngabe } from "@/components/ort-angabe";
 import { Zeichen } from "@/components/zeichen";
 import { euro, formatDatumLang, hinweisText, TERMIN_STATUS, uhrzeit } from "@/lib/format";
-import { terminStatus } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
 
 /** Begrüßung nach Wiener Tageszeit. */
@@ -24,11 +23,12 @@ function gruss(jetzt: Date): string {
 
 export default async function Uebersicht() {
   const lumiva = await praxisApi();
-  const [heute, patienten, ich, orte] = await Promise.all([
+  const [heute, patienten, ich, orte, { kasse }] = await Promise.all([
     lumiva.uebersicht.heute(),
     lumiva.patienten.liste(),
     lumiva.praxis.ich(),
     lumiva.praxis.orte(),
+    lumiva.zahlungen.verfuegbar(),
   ]);
   const jetzt = new Date();
   const mitHinweis = patienten.filter((p) => p.hinweise.length > 0);
@@ -132,13 +132,21 @@ export default async function Uebersicht() {
                       <span className={`abzeichen ${TERMIN_STATUS[t.status]?.klasse}`}>
                         {TERMIN_STATUS[t.status]?.text}
                       </span>
-                      {t.status === "geplant" && (
-                        <AktionsKnopf
-                          aktion={terminStatus}
-                          felder={{ id: t.id, status: "erledigt" }}
-                          text="Erledigt"
-                        />
+                      {t.bezahltAm && (
+                        <span className="abzeichen bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                          Bezahlt
+                        </span>
                       )}
+                      <TerminBezahlen
+                        terminId={t.id}
+                        status={t.status}
+                        honorarCent={t.honorarCent}
+                        kassierenCent={
+                          t.kassieren?.abschliessen ? null : (t.kassieren?.betragCent ?? null)
+                        }
+                        geparkt={t.geparkt}
+                        kasse={kasse}
+                      />
                     </span>
                   </li>
                 );

@@ -159,7 +159,7 @@ function Termine({ titel, termine, leer }: { titel: string; termine: Termin[]; l
                 {t.bezahltAm && <Abzeichen text="Bezahlt" art="akzent" />}
                 <Abzeichen text={STATUS[t.status] ?? t.status} art={t.status} />
               </View>
-              <KassierenKnopf terminId={t.id} kassieren={t.kassieren} />
+              <KassierenKnopf terminId={t.id} kassieren={t.kassieren} geparkt={t.geparkt} />
             </Fragment>
           ))}
         </Karte>

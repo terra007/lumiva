@@ -14,7 +14,7 @@ import { z } from "zod";
 import { patientenFilter, patientLaden } from "../sichtbarkeit";
 import { inPraxis, router } from "../trpc";
 import { patientName, praxisOrte, protokollieren } from "../werkzeuge";
-import { bezahlteSitzungen, termineAufNote } from "../zahlungen";
+import { bezahlteSitzungen, geparkteZahlungen, termineAufNote } from "../zahlungen";
 
 const MINUTE = 60_000;
 
@@ -45,10 +45,12 @@ export async function termineImZeitraum(
     )
     .orderBy(asc(schema.termine.beginn));
   const ids = zeilen.map((z) => z.termin.id);
-  const [bezahlt, aufNote] = await Promise.all([
+  const [bezahlt, aufNote, geparkt] = await Promise.all([
     bezahlteSitzungen(ctx.db, ctx.praxis.id, ids),
     termineAufNote(ctx.db, ctx.praxis.id, ids),
+    geparkteZahlungen(ctx.db, ctx.praxis.id, { terminIds: ids }),
   ]);
+  const geparktJeTermin = new Map(geparkt.map((z) => [z.terminId, z.id]));
   const jetzt = new Date();
   return zeilen.map(({ termin, vornameEnc, nachnameEnc, sitzungsart }) => {
     const bezahltAm = bezahlt.get(termin.id)?.am ?? null;
@@ -61,6 +63,8 @@ export async function termineImZeitraum(
         { ...termin, bezahlt: bezahltAm !== null, abgerechnet: aufNote.has(termin.id) },
         jetzt,
       ),
+      /** Zahlung, deren Beleg für Tap to Pay in helloCash geparkt ist und noch offen. */
+      geparkt: geparktJeTermin.get(termin.id) ?? null,
       sitzungsart: sitzungsart ?? "Sitzung",
       patientName: patientName(ctx.praxis, termin.patientId, vornameEnc, nachnameEnc),
     };
