@@ -10,6 +10,7 @@ import {
   kostenzuschussHonorarnoteSchema,
   loeschbarAb,
   summeCent,
+  vorname,
   wienDatum,
   wienZeit,
   wienZuDate,
@@ -224,5 +225,16 @@ describe("ICD-10-Katalog", () => {
       expect(codes).toContain(c);
     // Dreistellige Überschriften mit Untergruppen sind keine gültigen Codes
     expect(codes).not.toContain("F32");
+  });
+});
+
+describe("Vorname für die Begrüßung", () => {
+  it("nimmt das erste Wort ohne akademische Grade", () => {
+    expect(vorname("Laudinas Pongracz Praxis")).toBe("Laudinas");
+    expect(vorname("Mag. Lena Hofer")).toBe("Lena");
+    expect(vorname("Mag. Dr. Lena Hofer")).toBe("Lena");
+    expect(vorname("Univ.-Prof. Dr. Max Muster")).toBe("Max");
+    expect(vorname("Lena Hofer, MSc")).toBe("Lena");
+    expect(vorname("  Eva  ")).toBe("Eva");
   });
 });

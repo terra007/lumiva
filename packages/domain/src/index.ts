@@ -6,6 +6,7 @@ export * from "./honorarnote";
 export * from "./icd10";
 export * from "./kennzahlen";
 export * from "./kostenzuschuss";
+export * from "./person";
 export * from "./termine";
 export * from "./zahlung";
 export * from "./zeit";

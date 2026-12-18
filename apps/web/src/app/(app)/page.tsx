@@ -1,3 +1,4 @@
+import { vorname } from "@lumiva/domain";
 import Link from "next/link";
 import { AktionsKnopf } from "@/components/formular";
 import { Kennzahl } from "@/components/kennzahl";
@@ -40,7 +41,7 @@ export default async function Uebersicht() {
       <header className="flex flex-col gap-2">
         <p className="oberzeile">{formatDatumLang(jetzt)}</p>
         <h1 className="seiten-titel">
-          {gruss(jetzt)}, {ich.benutzer?.name}
+          {gruss(jetzt)}, {vorname(ich.benutzer?.name ?? "")}
         </h1>
       </header>
 
