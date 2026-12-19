@@ -26,7 +26,5 @@ export const TERMIN_STATUS: Record<string, { text: string; klasse: string }> = {
 
 export const DOKU_ART: Record<string, string> = {
   erstgespraech: "Erster Kontakt",
-  verlauf: "Verlauf",
-  abschluss: "Abschluss",
-  notiz: "Notiz",
+  verlauf: "Sitzung",
 };

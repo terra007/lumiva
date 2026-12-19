@@ -126,7 +126,7 @@ describe("LUMIVA-API", () => {
     // Bearbeiten; Löschen legt nur in den Papierkorb.
     const { id: notizId } = await api.doku.anlegen({
       patientId,
-      art: "notiz",
+      art: "verlauf",
       inhalt: "- Thema: Schlaf",
       diagnoseIcd10: ["F51.0"],
     });
