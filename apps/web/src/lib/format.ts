@@ -11,7 +11,7 @@ export const TRAEGER = TRAEGER_NAME;
 export const TERMIN_STATUS: Record<string, { text: string; klasse: string }> = {
   geplant: { text: "Geplant", klasse: "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200" },
   erledigt: {
-    text: "Erledigt",
+    text: "Sitzung beendet",
     klasse: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200",
   },
   abgesagt: {

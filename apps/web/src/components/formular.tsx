@@ -188,7 +188,7 @@ export function Auswahl({
   );
 }
 
-/** Ein einzelner Knopf, der eine Server-Aktion auslöst (z. B. „Erledigt“). */
+/** Ein einzelner Knopf, der eine Server-Aktion auslöst (z. B. „Sitzung beendet“). */
 export function AktionsKnopf({
   aktion,
   felder,

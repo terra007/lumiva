@@ -73,7 +73,7 @@ export function SitzungenAbrechnen({
 }
 
 /**
- * Honorarnote eines einzelnen Termins, z. B. im Kalender gleich nach „Erledigt“: ausstellen,
+ * Honorarnote eines einzelnen Termins, z. B. im Kalender gleich nach „Sitzung beendet“: ausstellen,
  * oder die schon ausgestellte öffnen und, wenn noch offen, über die Note kassieren.
  */
 export function TerminHonorarnote({

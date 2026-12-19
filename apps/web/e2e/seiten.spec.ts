@@ -66,7 +66,7 @@ test.describe("am Handy", () => {
       .first()
       .click();
     await expect(page).toHaveURL(/termin=/);
-    // Der neue Termin liegt in der Zukunft: Die Details zeigen „Verschieben“ und „Erledigt“.
+    // Der neue Termin liegt in der Zukunft: Die Details zeigen „Verschieben“ und „Sitzung beendet“.
     await expect(page.getByRole("heading", { name: "Verschieben" })).toBeVisible();
   });
 });

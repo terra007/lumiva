@@ -48,7 +48,7 @@ test("Patientin, Sitzung, Dokumentation und Honorarnote", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("Honorarnote gleich nach „Erledigt“ im Kalender ausstellen", async ({ page }) => {
+test("Honorarnote gleich nach „Sitzung beendet“ im Kalender ausstellen", async ({ page }) => {
   await neuePraxis(page);
   const patientId = await patientAnlegen(page, "Clara", "Steiner");
   await erledigteSitzung(page, patientId, "Clara Steiner");

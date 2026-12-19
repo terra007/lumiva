@@ -9,7 +9,7 @@ import { ThemedText } from "./themed-text";
 import { Fehler, Knopf } from "./ui";
 
 /**
- * Honorarnote eines Termins, wie in der Web-App: nach „Erledigt“ eine Note je Sitzung ausstellen,
+ * Honorarnote eines Termins, wie in der Web-App: nach „Sitzung beendet“ eine Note je Sitzung ausstellen,
  * danach ihre Nummer und, wenn noch offen, über die Note kassieren. Die PDF öffnet die Web-App,
  * damit keine Datei mit Gesundheitsdaten auf dem Gerät liegt. Nur für Therapeuten (Diagnose).
  */

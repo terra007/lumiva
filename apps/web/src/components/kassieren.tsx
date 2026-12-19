@@ -1,4 +1,5 @@
 "use client";
+import { centAusEingabe } from "@lumiva/domain";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { euro } from "@/lib/format";
@@ -37,7 +38,7 @@ type Schritt =
  *   bezahlt, bucht LUMIVA den Beleg in helloCash. Ohne Mollie parkt LUMIVA den Beleg in helloCash,
  *   kassiert wird in der helloCash-App unter „Geparkt“. LUMIVA erkennt beides von selbst.
  * - Bar: Beleg wird gleich gebucht, mit digitalem Beleg (QR-Code, Link).
- * - Später bezahlen (nur gleich nach „Erledigt“): Die Sitzung bleibt offen, z. B. für die Honorarnote.
+ * - Später bezahlen (nur gleich nach „Sitzung beendet“): Die Sitzung bleibt offen, z. B. für die Honorarnote.
  */
 export function Kassieren({
   ziel,
@@ -47,7 +48,7 @@ export function Kassieren({
 }: {
   ziel: KassierZiel;
   betragCent: number;
-  /** Beschriftung, z. B. „Erledigt · kassieren 90,00 €“ gleich nach der Sitzung. */
+  /** Beschriftung, z. B. „Sitzung beendet · kassieren 90,00 €“ gleich nach der Sitzung. */
   text?: string;
   /** Liegt der Beleg schon geparkt in helloCash, geht das Fenster dort weiter. */
   geparkt?: string | null;
@@ -71,9 +72,9 @@ export function Kassieren({
 }
 
 /**
- * Knöpfe eines Termins in der Übersicht: „Erledigt“ und gleich danach die Frage, wie bezahlt wird;
+ * Knöpfe eines Termins in der Übersicht: „Sitzung beendet“ und gleich danach die Frage, wie bezahlt wird;
  * bei erledigten, offenen Sitzungen „Kassieren“. Ein Baustein für beides, damit das Fenster
- * offen bleibt, wenn die Seite nach „Erledigt“ neu lädt.
+ * offen bleibt, wenn die Seite nach „Sitzung beendet“ neu lädt.
  */
 export function TerminBezahlen({
   terminId,
@@ -113,7 +114,7 @@ export function TerminBezahlen({
             if (kasse && honorarCent > 0) setOffen(true);
           }}
         >
-          {laeuft ? "…" : "Erledigt"}
+          {laeuft ? "…" : "Sitzung beendet"}
         </button>
       ) : (
         kasse &&
@@ -165,6 +166,15 @@ function KassierFenster({
   const [laeuft, setLaeuft] = useState(false);
   const [fehler, setFehler] = useState<string>();
   const bezahlt = schritt.art === "bezahlt";
+  // Eine Sitzung kassiert den Preis der Sitzungsart, der sich hier noch ändern lässt; eine
+  // Honorarnote immer ihren offenen Rest (unveränderlich).
+  const sitzung = "terminId" in ziel;
+  const [eingabe, setEingabe] = useState((betragCent / 100).toFixed(2).replace(".", ","));
+  const gewaehlt = sitzung ? centAusEingabe(eingabe) : betragCent;
+  const gueltig = gewaehlt !== null && Number.isFinite(gewaehlt) && gewaehlt > 0;
+  const betrag = gueltig ? gewaehlt : betragCent;
+  const zielMitBetrag: KassierZiel =
+    sitzung && betrag !== betragCent ? { ...ziel, betragCent: betrag } : ziel;
 
   // Solange der Beleg geparkt ist, alle paar Sekunden nachsehen, ob er in der App kassiert wurde.
   const zahlungId = schritt.art === "geparkt" ? schritt.zahlungId : null;
@@ -191,7 +201,7 @@ function KassierFenster({
         setSchritt({
           art: "bezahlt",
           ergebnis: {
-            betragCent,
+            betragCent: betrag,
             zahlungsart: stand.zahlungsart,
             belegNummer: stand.belegNummer,
           },
@@ -211,7 +221,7 @@ function KassierFenster({
       aktiv = false;
       clearInterval(takt);
     };
-  }, [zahlungId, betragCent]);
+  }, [zahlungId, betrag]);
 
   const fertig = () => {
     schliessen();
@@ -221,7 +231,7 @@ function KassierFenster({
   async function bar() {
     setLaeuft(true);
     setFehler(undefined);
-    const e = await kassieren(ziel, "Bar");
+    const e = await kassieren(zielMitBetrag, "Bar");
     setLaeuft(false);
     if (e.fehler) setFehler(e.fehler);
     else setSchritt({ art: "bezahlt", ergebnis: e });
@@ -246,7 +256,7 @@ function KassierFenster({
   async function karte() {
     setLaeuft(true);
     setFehler(undefined);
-    const e: ParkErgebnis = await parken(ziel);
+    const e: ParkErgebnis = await parken(zielMitBetrag);
     setLaeuft(false);
     if (e.fehler !== undefined) setFehler(e.fehler);
     else
@@ -270,7 +280,7 @@ function KassierFenster({
         <div className="flex items-baseline justify-between">
           <h2 className="karten-titel">{bezahlt ? "Bezahlt" : "Wie wird bezahlt?"}</h2>
           <span className="font-semibold text-2xl tabular-nums">
-            {euro(bezahlt ? (schritt.ergebnis.betragCent ?? betragCent) : betragCent)}
+            {euro(bezahlt ? (schritt.ergebnis.betragCent ?? betrag) : betrag)}
           </span>
         </div>
 
@@ -279,11 +289,30 @@ function KassierFenster({
         {schritt.art === "wahl" && (
           <>
             {schritt.hinweis && <p className="text-muted text-sm">{schritt.hinweis}</p>}
+            {sitzung && (
+              <label className="etikett">
+                Betrag in €
+                <input
+                  className="eingabe tabular-nums"
+                  inputMode="decimal"
+                  value={eingabe}
+                  onChange={(e) => setEingabe(e.target.value)}
+                  aria-invalid={!gueltig}
+                />
+                <span className="font-normal text-muted text-xs">
+                  {!gueltig
+                    ? "Bitte einen Betrag wie 90 oder 75,50 eingeben."
+                    : betrag !== betragCent
+                      ? `Statt ${euro(betragCent)} laut Sitzungsart; gilt auch für die Honorarnote.`
+                      : "Preis laut Sitzungsart, hier änderbar."}
+                </span>
+              </label>
+            )}
             <div className="flex flex-col gap-2">
-              <button type="button" className="knopf" disabled={laeuft} onClick={karte}>
+              <button type="button" className="knopf" disabled={laeuft || !gueltig} onClick={karte}>
                 Karte · Tap to Pay
               </button>
-              <button type="button" className="knopf" disabled={laeuft} onClick={bar}>
+              <button type="button" className="knopf" disabled={laeuft || !gueltig} onClick={bar}>
                 Bar
               </button>
               {spaeter && (
@@ -460,7 +489,7 @@ export function KassierenKnopf({
       text={
         geparkt
           ? "Kartenzahlung offen"
-          : `${abschliessen ? "Erledigt · kassieren" : "Kassieren"} ${euro(betragCent)}`
+          : `${abschliessen ? "Sitzung beendet · kassieren" : "Kassieren"} ${euro(betragCent)}`
       }
     />
   );

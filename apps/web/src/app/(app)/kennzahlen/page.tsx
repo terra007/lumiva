@@ -54,7 +54,7 @@ export default async function Kennzahlen({ searchParams }: PageProps<"/kennzahle
           unten={s.nichtVermerkt > 0 ? `${s.nichtVermerkt} vorbei, noch nicht vermerkt` : undefined}
           href="/kalender"
         />
-        <Kennzahl titel="Erledigt" wert={String(s.erledigt)} />
+        <Kennzahl titel="Beendet" wert={String(s.erledigt)} />
         <Kennzahl
           titel="Ausgefallen"
           wert={String(s.abgesagt + s.nichtErschienen)}
@@ -132,7 +132,7 @@ export default async function Kennzahlen({ searchParams }: PageProps<"/kennzahle
       </Abschnitt>
 
       <section className="karte flex flex-col gap-4">
-        <h2 className="karten-titel">Erledigte Sitzungen der letzten 12 Monate</h2>
+        <h2 className="karten-titel">Beendete Sitzungen der letzten 12 Monate</h2>
         <div className="flex h-44 items-end gap-0.5 border-line border-b">
           {k.verlauf.map((v) => (
             <div

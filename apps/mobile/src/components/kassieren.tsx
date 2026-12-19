@@ -5,9 +5,9 @@ import { Image } from "expo-image";
 import { useState } from "react";
 import { Linking, Platform, Share, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
-import { Fehler, Karte, Knopf, Reihe } from "@/components/ui";
+import { Eingabe, Fehler, Karte, Knopf, Reihe } from "@/components/ui";
 import { Spacing } from "@/constants/theme";
-import { euro, fehlerText } from "@/lib/format";
+import { centAus, euro, fehlerText } from "@/lib/format";
 import { useTRPC } from "@/lib/trpc";
 
 // Ziel wie in der API: eine Sitzung (ggf. vorher als erledigt vermerken) oder eine Honorarnote.
@@ -27,7 +27,7 @@ const HELLOCASH_URL = "https://myhellocash.com/";
  *   bucht LUMIVA den Beleg in helloCash. Ohne Mollie parkt LUMIVA den Beleg in helloCash, kassiert
  *   wird in der helloCash-App unter „Geparkt“. LUMIVA erkennt beides von selbst.
  * - Bar: Beleg wird gleich gebucht, mit digitalem Beleg (QR-Code, Link).
- * - Später bezahlen (gleich nach „Erledigt“): Die Sitzung bleibt offen.
+ * - Später bezahlen (gleich nach „Sitzung beendet“): Die Sitzung bleibt offen.
  * Ohne eingerichtete Kasse erscheint nichts. Klappt an Ort und Stelle auf, damit es auch in
  * einem Blatt (Modal) funktioniert.
  */
@@ -44,11 +44,11 @@ export function Kassieren({
    * der eben gebuchte Beleg bleibt trotzdem sichtbar, bis „Fertig“.
    */
   betragCent: number | null;
-  /** Beschriftung, z. B. „Erledigt · kassieren 90,00 €“ gleich nach der Sitzung. */
+  /** Beschriftung, z. B. „Sitzung beendet · kassieren 90,00 €“ gleich nach der Sitzung. */
   text?: string;
   /** Liegt der Beleg schon geparkt in helloCash, geht es dort weiter. */
   geparkt?: string | null;
-  /** Gleich aufgeklappt (nach „Erledigt“), mit „Später bezahlen“. Gilt beim ersten Anzeigen. */
+  /** Gleich aufgeklappt (nach „Sitzung beendet“), mit „Später bezahlen“. Gilt beim ersten Anzeigen. */
   geoeffnet?: boolean;
 }) {
   const trpc = useTRPC();
@@ -57,6 +57,12 @@ export function Kassieren({
   const kasse = useQuery({ ...trpc.zahlungen.verfuegbar.queryOptions(), staleTime: 5 * 60_000 });
   const [offen, setOffen] = useState(geoeffnet);
   const [parkId, setParkId] = useState<string | null>(null);
+  // Eine Sitzung kassiert den Preis der Sitzungsart, der sich hier noch ändern lässt; eine
+  // Honorarnote immer ihren offenen Rest (unveränderlich).
+  const sitzung = "terminId" in ziel;
+  const [eingabe, setEingabe] = useState(() =>
+    betragCent === null ? "" : (betragCent / 100).toFixed(2).replace(".", ","),
+  );
   const neuLaden = () => {
     qc.invalidateQueries(trpc.termine.pathFilter());
     qc.invalidateQueries(trpc.uebersicht.pathFilter());
@@ -107,7 +113,12 @@ export function Kassieren({
     );
   const laeuft = kassieren.isPending || parken.isPending || zurueckziehen.isPending;
   const fehler = kassieren.error ?? parken.error ?? zurueckziehen.error ?? stand.error;
-  const bar = () => kassieren.mutate({ ...ziel, zahlungsart: "Bar" });
+  const gewaehlt = sitzung ? centAus(eingabe) : betragCent;
+  const gueltig = gewaehlt !== null && Number.isFinite(gewaehlt) && gewaehlt > 0;
+  const betrag = gueltig ? gewaehlt : betragCent;
+  const zielMitBetrag: Ziel =
+    sitzung && betrag !== betragCent ? { ...ziel, betragCent: betrag } : ziel;
+  const bar = () => kassieren.mutate({ ...zielMitBetrag, zahlungsart: "Bar" });
 
   const weg = parken.data?.art ?? standDaten?.art;
   if (zahlungId && standDaten?.status !== "verworfen" && weg === "mollie")
@@ -116,7 +127,7 @@ export function Kassieren({
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
           <ThemedText type="smallBold">Karte · Tap to Pay</ThemedText>
           <ThemedText type="smallBold" style={{ fontVariant: ["tabular-nums"] }}>
-            {euro(betragCent)}
+            {euro(betrag)}
           </ThemedText>
         </View>
         <ThemedText type="small">
@@ -171,7 +182,7 @@ export function Kassieren({
         <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
           <ThemedText type="smallBold">Karte · Tap to Pay</ThemedText>
           <ThemedText type="smallBold" style={{ fontVariant: ["tabular-nums"] }}>
-            {euro(betragCent)}
+            {euro(betrag)}
           </ThemedText>
         </View>
         <ThemedText type="small">
@@ -211,9 +222,26 @@ export function Kassieren({
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
         <ThemedText type="smallBold">Wie wird bezahlt?</ThemedText>
         <ThemedText type="smallBold" style={{ fontVariant: ["tabular-nums"] }}>
-          {euro(betragCent)}
+          {euro(betrag)}
         </ThemedText>
       </View>
+      {sitzung && (
+        <View style={{ gap: Spacing.one }}>
+          <Eingabe
+            value={eingabe}
+            onChangeText={setEingabe}
+            accessibilityLabel="Betrag in Euro"
+            keyboardType="decimal-pad"
+          />
+          <ThemedText type="small" themeColor={gueltig ? "textSecondary" : "hinweis"}>
+            {!gueltig
+              ? "Bitte einen Betrag wie 90 oder 75,50 eingeben."
+              : betrag !== betragCent
+                ? `Statt ${euro(betragCent)} laut Sitzungsart; gilt auch für die Honorarnote.`
+                : "Preis laut Sitzungsart, hier änderbar."}
+          </ThemedText>
+        </View>
+      )}
       {standDaten?.status === "verworfen" && (
         <ThemedText type="small" themeColor="textSecondary">
           {standDaten.art === "mollie"
@@ -221,8 +249,12 @@ export function Kassieren({
             : "Der Beleg wurde in helloCash verworfen."}
         </ThemedText>
       )}
-      <Knopf text="Karte · Tap to Pay" deaktiviert={laeuft} onPress={() => parken.mutate(ziel)} />
-      <Knopf text="Bar" deaktiviert={laeuft} onPress={bar} />
+      <Knopf
+        text="Karte · Tap to Pay"
+        deaktiviert={laeuft || !gueltig}
+        onPress={() => parken.mutate(zielMitBetrag)}
+      />
+      <Knopf text="Bar" deaktiviert={laeuft || !gueltig} onPress={bar} />
       {laeuft && (
         <ThemedText type="small" themeColor="textSecondary" accessibilityLiveRegion="polite">
           Einen Moment …
@@ -297,7 +329,7 @@ export function KassierenKnopf({
   terminId: string;
   kassieren: { betragCent: number; abschliessen: boolean } | null;
   geparkt?: string | null;
-  /** Gleich nach „Erledigt“ aufklappen, mit „Später bezahlen“. */
+  /** Gleich nach „Sitzung beendet“ aufklappen, mit „Später bezahlen“. */
   geoeffnet?: boolean;
 }) {
   return (
@@ -310,7 +342,7 @@ export function KassierenKnopf({
         geparkt
           ? "Kartenzahlung offen"
           : kassieren
-            ? `${kassieren.abschliessen ? "Erledigt · kassieren" : "Kassieren"} ${euro(kassieren.betragCent)}`
+            ? `${kassieren.abschliessen ? "Sitzung beendet · kassieren" : "Kassieren"} ${euro(kassieren.betragCent)}`
             : undefined
       }
     />

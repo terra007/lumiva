@@ -1,6 +1,7 @@
 import { schema } from "@lumiva/db";
 import {
   formatDatum,
+  formatEuro,
   formatHonorarnoteNummer,
   kassierbar,
   wienDatum,
@@ -97,7 +98,7 @@ async function offeneSitzung(ctx: Ctx & PraxisCtx, id: string, abschliessen: boo
   if (!k || (k.abschliessen && !abschliessen))
     throw new TRPCError({
       code: "CONFLICT",
-      message: "Erst die Sitzung als erledigt markieren, dann kassieren.",
+      message: "Erst „Sitzung beendet“ wählen, dann kassieren.",
     });
   if (k.abschliessen) {
     const [neu] = await ctx.db
@@ -114,19 +115,44 @@ async function offeneSitzung(ctx: Ctx & PraxisCtx, id: string, abschliessen: boo
 }
 
 /**
+ * Beim Kassieren geänderter Betrag: wird das Honorar der Sitzung (bei „nicht erschienen“ das
+ * Ausfallhonorar), damit Beleg und spätere Honorarnote übereinstimmen. Vorgabe ist der Preis der
+ * Sitzungsart; nur das Protokoll hält fest, dass und wie geändert wurde.
+ */
+async function honorarUebernehmen(
+  ctx: Ctx & PraxisCtx,
+  termin: { id: string; status: string },
+  vorherCent: number,
+  betragCent: number,
+) {
+  if (betragCent === vorherCent) return;
+  const ausfall = termin.status === "nicht_erschienen";
+  await ctx.db
+    .update(schema.termine)
+    .set(ausfall ? { ausfallhonorarCent: betragCent } : { honorarCent: betragCent })
+    .where(eq(schema.termine.id, termin.id));
+  await protokollieren(ctx, "honorar", "termin", termin.id, { vorherCent, betragCent });
+}
+
+/**
  * Was kassiert wird: eine Sitzung gleich danach oder der offene Rest einer Honorarnote.
  * Auf dem Beleg nur Datum bzw. Nummer der Note, nichts über Person oder Behandlung.
  */
 async function kassierZiel(
   ctx: Ctx & PraxisCtx,
-  input: { terminId: string; abschliessen: boolean } | { honorarnoteId: string },
+  input:
+    | { terminId: string; abschliessen: boolean; betragCent?: number }
+    | { honorarnoteId: string },
 ) {
   if ("terminId" in input) {
     const s = await offeneSitzung(ctx, input.terminId, input.abschliessen);
     const datum = formatDatum(wienDatum(s.termin.beginn));
+    const betragCent = input.betragCent ?? s.betragCent;
     return {
       ziel: { honorarnoteId: null, terminId: s.termin.id } satisfies Ziel as Ziel,
-      betragCent: s.betragCent,
+      betragCent,
+      /** Vor dem Buchen aufrufen: übernimmt einen geänderten Betrag als Honorar der Sitzung. */
+      uebernehmen: () => honorarUebernehmen(ctx, s.termin, s.betragCent, betragCent),
       bezeichnung: `Honorar Sitzung ${datum}`,
       text: `Sitzung vom ${datum}`,
       name: `Sitzung ${datum.slice(0, 6)} ${wienZeit(s.termin.beginn)}`,
@@ -143,6 +169,7 @@ async function kassierZiel(
     bezeichnung: `Honorar lt. Honorarnote ${nummer}`,
     text: `Honorarnote ${nummer}`,
     name: `Honorarnote ${nummer}`,
+    uebernehmen: async () => {},
   };
 }
 
@@ -183,8 +210,18 @@ async function geparkteZahlung(ctx: Ctx & PraxisCtx, zahlungId: string) {
   return zahlung;
 }
 
+/**
+ * Betrag einer Sitzung, wenn er beim Kassieren von der Vorgabe der Sitzungsart abweicht.
+ * Eine Honorarnote ist unveränderlich: Dort wird immer der offene Rest kassiert.
+ */
+const betragEingabe = z.number().int().min(1).max(1_000_000).optional();
+
 const zielEingabe = z.union([
-  z.object({ terminId: z.uuid(), abschliessen: z.boolean().default(false) }),
+  z.object({
+    terminId: z.uuid(),
+    abschliessen: z.boolean().default(false),
+    betragCent: betragEingabe,
+  }),
   z.object({ honorarnoteId: z.uuid() }),
 ]);
 
@@ -287,15 +324,16 @@ export const zahlungenRouter = router({
         z.object({
           terminId: z.uuid(),
           abschliessen: z.boolean().default(false),
+          betragCent: betragEingabe,
           zahlungsart,
         }),
         z.object({ honorarnoteId: z.uuid(), zahlungsart }),
       ]),
     )
     .mutation(async ({ ctx, input }) => {
-      // Zuerst prüfen, damit „Erledigt · kassieren“ ohne Kasse nichts am Termin ändert.
+      // Zuerst prüfen, damit „Sitzung beendet · kassieren“ ohne Kasse nichts am Termin ändert.
       const konto = await kontoPflicht(ctx);
-      const { ziel, betragCent, bezeichnung, text } = await kassierZiel(ctx, input);
+      const { ziel, betragCent, bezeichnung, text, uebernehmen } = await kassierZiel(ctx, input);
       // Doppelklick: Wird gerade dafür gebucht, nicht noch einmal.
       const [laeuft] = await ctx.db
         .select({ id: schema.zahlungen.id })
@@ -322,6 +360,7 @@ export const zahlungenRouter = router({
         await mollieKontoLaden(ctx.db, ctx.praxis),
       ).catch(alsTrpcFehler);
 
+      await uebernehmen();
       const { zahlungId, beleg } = await kassieren({
         db: ctx.db,
         praxisId: ctx.praxis.id,
@@ -379,6 +418,12 @@ export const zahlungenRouter = router({
     for (const bisher of await geparkteFuer(ctx, z.ziel)) {
       const stand = await geparktAbgleichen(ctx.db, konto, bisher, mollie).catch(alsTrpcFehler);
       if (stand.status === "unklar") throw new TRPCError({ code: "CONFLICT", message: UNKLAR });
+      // Wartet schon eine Kartenzahlung mit anderem Betrag, erst diese zurückziehen.
+      if (stand.status === "offen" && bisher.betragCent !== z.betragCent)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `Es wartet schon eine Kartenzahlung über ${formatEuro(bisher.betragCent)}. Erst zurückziehen, dann mit dem neuen Betrag kassieren.`,
+        });
       if (stand.status === "offen")
         return {
           zahlungId: bisher.id,
@@ -391,6 +436,7 @@ export const zahlungenRouter = router({
       if (stand.status === "bezahlt" || stand.status === "belegFehlt")
         throw new TRPCError({ code: "CONFLICT", message: "Die Zahlung ist bereits kassiert." });
     }
+    await z.uebernehmen();
     // Mit Mollie erscheint die Zahlung gleich in der Mollie-App (Tap to Pay).
     if (mollie?.terminalId) {
       const { zahlungId, testLink } = await karteMollie({
