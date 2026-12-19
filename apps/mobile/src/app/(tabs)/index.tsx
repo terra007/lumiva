@@ -2,10 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "expo-router";
 import { Pressable, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
-import { Abzeichen, Fehler, Karte, Knopf, Laden, Leer, Seite } from "@/components/ui";
+import { Abzeichen, Etikett, Fehler, Karte, Knopf, Laden, Leer, Seite } from "@/components/ui";
 import { Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import { euro, fehlerText, formatDatumLang, STATUS, uhrzeit } from "@/lib/format";
+import { euro, fehlerText, formatDatum, formatDatumLang, STATUS, uhrzeit } from "@/lib/format";
 import { useTRPC } from "@/lib/trpc";
 
 export default function Heute() {
@@ -75,7 +75,7 @@ export default function Heute() {
                 {t.status === "geplant" && (
                   <Knopf
                     art="zweit"
-                    text="Als erledigt markieren"
+                    text="Sitzung beendet"
                     deaktiviert={erledigt.isPending}
                     onPress={() => erledigt.mutate({ id: t.id, status: "erledigt" })}
                   />
@@ -83,6 +83,31 @@ export default function Heute() {
               </Karte>
             );
           })}
+
+          <Etikett text={`Morgen · ${formatDatum(heute.data.morgen.datum)}`} />
+          {heute.data.morgen.termine.length === 0 && (
+            <Leer zeichen="kalender" text="Morgen stehen keine Termine an." />
+          )}
+          {heute.data.morgen.termine.map((t) => (
+            <Link
+              key={t.id}
+              href={{ pathname: "/patient/[id]", params: { id: t.patientId } }}
+              asChild
+            >
+              <Pressable accessibilityRole="link">
+                <Karte>
+                  <ThemedText type="smallBold" style={{ fontVariant: ["tabular-nums"] }}>
+                    {uhrzeit(t.beginn)} – {uhrzeit(t.ende)}
+                    {t.ort ? ` · ${t.ort}` : ""}
+                  </ThemedText>
+                  <ThemedText type="subtitle">{t.patientName}</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {t.sitzungsart}
+                  </ThemedText>
+                </Karte>
+              </Pressable>
+            </Link>
+          ))}
         </>
       )}
     </Seite>

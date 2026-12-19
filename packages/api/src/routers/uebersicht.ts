@@ -19,8 +19,10 @@ export function heuteInWien(jetzt = new Date()) {
 export const uebersichtRouter = router({
   heute: inPraxis.query(async ({ ctx }) => {
     const { datum, von, bis } = heuteInWien();
-    const [termine, [aufgaben], [offen], [aktiv]] = await Promise.all([
+    const morgenDatum = tageAddieren(datum, 1);
+    const [termine, morgen, [aufgaben], [offen], [aktiv]] = await Promise.all([
       termineImZeitraum(ctx, von, bis),
+      termineImZeitraum(ctx, bis, wienZuDate(tageAddieren(datum, 2), "00:00")),
       ctx.db
         .select({ anzahl: count() })
         .from(schema.aufgaben)
@@ -47,10 +49,13 @@ export const uebersichtRouter = router({
         .from(schema.patienten)
         .where(and(patientenFilter(ctx), eq(schema.patienten.status, "aktiv"))),
     ]);
-    await protokollieren(ctx, "uebersicht", "termin", null, { anzahl: termine.length });
+    await protokollieren(ctx, "uebersicht", "termin", null, {
+      anzahl: termine.length + morgen.length,
+    });
     return {
       datum,
       termine,
+      morgen: { datum: morgenDatum, termine: morgen },
       offeneAufgaben: aufgaben?.anzahl ?? 0,
       offeneHonorarnoten: { anzahl: offen?.anzahl ?? 0, summeCent: Number(offen?.summe ?? 0) },
       aktivePatienten: aktiv?.anzahl ?? 0,
