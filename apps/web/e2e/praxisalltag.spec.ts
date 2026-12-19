@@ -27,14 +27,11 @@ test("Patientin, Sitzung, Dokumentation und Honorarnote", async ({ page }) => {
   expect(pdf.headers()["content-type"]).toBe("application/pdf");
   expect((await pdf.body()).subarray(0, 4).toString()).toBe("%PDF");
 
-  // Liste der Honorarnoten: bezahlt, wieder offen, storniert.
+  // Liste der Honorarnoten: offen, bezahlt nur über die Kasse (Karte oder bar), storniert.
   await page.goto("/honorarnoten");
   const zeile = page.getByRole("row", { name: new RegExp(nummer) });
   await expect(zeile.locator(".abzeichen", { hasText: "Offen" })).toBeVisible();
-  await zeile.getByRole("button", { name: "Bezahlt" }).click();
-  await expect(zeile.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
-  await zeile.getByRole("button", { name: "Doch offen" }).click();
-  await expect(zeile.locator(".abzeichen", { hasText: "Offen" })).toBeVisible();
+  await expect(zeile.getByRole("button", { name: "Bezahlt" })).toHaveCount(0);
   page.once("dialog", (d) => d.accept());
   await zeile.getByRole("button", { name: "Stornieren" }).click();
   await expect(zeile.locator(".abzeichen", { hasText: "Storniert" })).toBeVisible();

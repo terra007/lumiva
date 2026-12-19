@@ -55,7 +55,7 @@ export const dokuRouter = router({
       z.object({
         patientId: z.uuid(),
         terminId: z.uuid().optional(),
-        art: z.enum(["erstgespraech", "verlauf", "abschluss", "notiz"]),
+        art: z.enum(["erstgespraech", "verlauf"]),
         inhalt: z.string().trim().min(1).max(20_000),
         diagnoseIcd10: z
           .array(

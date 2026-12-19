@@ -302,19 +302,6 @@ export const honorarnotenRouter = router({
       return { id, nummer };
     }),
 
-  bezahlt: inPraxis
-    .input(z.object({ id: z.uuid(), am: z.iso.date().nullable() }))
-    .mutation(async ({ ctx, input }) => {
-      const { note } = await noteLaden(ctx, input.id);
-      if (note.storniertAm)
-        throw new TRPCError({ code: "CONFLICT", message: "Die Honorarnote ist storniert." });
-      await ctx.db
-        .update(schema.honorarnoten)
-        .set({ bezahltAm: input.am })
-        .where(eq(schema.honorarnoten.id, note.id));
-      await protokollieren(ctx, "bezahlt", "honorarnote", note.id, { bezahlt: input.am !== null });
-    }),
-
   stornieren: therapeutisch.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
     const { note } = await noteLaden(ctx, input.id);
     if (note.storniertAm) return;

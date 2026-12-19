@@ -58,7 +58,8 @@ export const terminStatus = pgEnum("termin_status", [
   "abgesagt",
   "nicht_erschienen",
 ]);
-export const eintragArt = pgEnum("eintrag_art", ["erstgespraech", "verlauf", "abschluss", "notiz"]);
+/** Art eines Doku-Eintrags: Erster Kontakt oder Sitzung (verlauf). */
+export const eintragArt = pgEnum("eintrag_art", ["erstgespraech", "verlauf"]);
 
 export const praxen = pgTable("praxen", {
   id: id(),

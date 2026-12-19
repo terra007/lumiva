@@ -1,6 +1,6 @@
 import { type Datenbank, datenbankVerbinden, schema } from "@lumiva/db";
 import { entschluesseln, neuerSchluessel } from "@lumiva/db/crypto";
-import { wienDatum } from "@lumiva/domain";
+import { tageAddieren, wienDatum, wienZeit, wienZuDate } from "@lumiva/domain";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createCaller } from "./index";
@@ -126,7 +126,7 @@ describe("LUMIVA-API", () => {
     // Bearbeiten; Löschen legt nur in den Papierkorb.
     const { id: notizId } = await api.doku.anlegen({
       patientId,
-      art: "notiz",
+      art: "verlauf",
       inhalt: "- Thema: Schlaf",
       diagnoseIcd10: ["F51.0"],
     });
@@ -230,8 +230,18 @@ describe("LUMIVA-API", () => {
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
+    // Termin morgen: steht in der Übersicht unter „Morgen“, nicht unter heute.
+    const morgenDatum = tageAddieren(wienDatum(new Date()), 1);
+    await api.termine.anlegen({
+      patientId,
+      sitzungsartId: einzel?.id ?? "",
+      beginn: wienZuDate(morgenDatum, "09:00"),
+    });
     const uebersicht = await api.uebersicht.heute();
     expect(uebersicht.aktivePatienten).toBe(1);
+    expect(uebersicht.morgen.datum).toBe(morgenDatum);
+    expect(uebersicht.morgen.termine.map((t) => wienZeit(t.beginn))).toContain("09:00");
+    expect(uebersicht.termine.some((t) => wienDatum(t.beginn) === morgenDatum)).toBe(false);
   });
 
   it("trennt Praxen und schützt Akten vor der Assistenz", async () => {

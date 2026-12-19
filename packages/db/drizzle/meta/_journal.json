@@ -148,6 +148,13 @@
       "when": 1797686095641,
       "tag": "0020_behandlungsmethode",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797709231819,
+      "tag": "0021_doku_arten",
+      "breakpoints": true
     }
   ]
 }

@@ -32,9 +32,7 @@ const ANSICHT: Record<Ansicht, { titel: string; leer: string }> = {
 
 const DOKU_ART: Record<Art, string> = {
   erstgespraech: "Erster Kontakt",
-  verlauf: "Verlauf",
-  abschluss: "Abschluss",
-  notiz: "Notiz",
+  verlauf: "Sitzung",
 };
 
 /**
@@ -122,7 +120,7 @@ function NeuerEintrag({
     trpc.doku.anlegen.mutationOptions({
       onSuccess: () => {
         setInhalt("");
-        // Nach dem ersten Eintrag ist „Verlauf“ die Vorgabe, wie in der Web-App.
+        // Nach dem ersten Eintrag ist „Sitzung“ die Vorgabe, wie in der Web-App.
         setArt((a) => (a === "erstgespraech" ? "verlauf" : a));
         qc.invalidateQueries(trpc.doku.liste.queryFilter({ patientId }));
       },
