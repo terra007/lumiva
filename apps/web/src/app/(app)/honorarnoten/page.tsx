@@ -69,7 +69,7 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
           <>
             {/* Ab der 11. Sitzung verlangt die ÖGK eine Bewilligung (https://oegk.at/psyche). */}
             <p className="text-muted text-xs">
-              Erledigte und ausgefallene Sitzungen ohne Honorarnote, wer am längsten wartet zuerst.
+              Beendete und ausgefallene Sitzungen ohne Honorarnote, wer am längsten wartet zuerst.
               Spätestens nach der 10. Sitzung abrechnen, weil die Kasse ab der 11. eine Bewilligung
               verlangt.
             </p>

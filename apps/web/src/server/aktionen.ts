@@ -331,7 +331,10 @@ export async function kasseTrennen(_: Ergebnis): Promise<Ergebnis> {
   return ausfuehren(async () => (await api()).zahlungen.trennen());
 }
 
-export type KassierZiel = { honorarnoteId: string } | { terminId: string; abschliessen?: boolean };
+export type KassierZiel =
+  | { honorarnoteId: string }
+  /** betragCent: beim Kassieren geändert, sonst gilt der Preis der Sitzungsart. */
+  | { terminId: string; abschliessen?: boolean; betragCent?: number };
 
 export type KassierErgebnis = {
   fehler?: string;
@@ -416,7 +419,7 @@ export async function parkZurueckziehen(zahlungId: string): Promise<Ergebnis> {
   return ausfuehren(async () => (await api()).zahlungen.parkZurueckziehen({ zahlungId }));
 }
 
-/** „Erledigt“ ohne Formular, für den Ablauf „Erledigt → wie wird bezahlt?“. */
+/** „Sitzung beendet“ ohne Formular, für den Ablauf „Sitzung beendet → wie wird bezahlt?“. */
 export async function terminErledigt(id: string): Promise<Ergebnis> {
   return ausfuehren(async () => (await api()).termine.status({ id, status: "erledigt" }));
 }

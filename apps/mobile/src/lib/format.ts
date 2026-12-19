@@ -6,7 +6,7 @@ export const uhrzeit = (d: Date) => wienZeit(d);
 
 export const STATUS: Record<string, string> = {
   geplant: "Geplant",
-  erledigt: "Erledigt",
+  erledigt: "Sitzung beendet",
   abgesagt: "Abgesagt",
   nicht_erschienen: "Nicht erschienen",
 };
@@ -55,9 +55,4 @@ export function uhrzeitAus(text: string): string | null {
 }
 
 /** Betrag aus einer Eingabe wie „90“ oder „45,50“ in ganzen Cent; leer = null, ungültig = NaN. */
-export function centAus(text: string): number | null {
-  const t = text.trim().replace(/\s|€/g, "");
-  if (!t) return null;
-  if (!/^\d+([.,]\d{1,2})?$/.test(t)) return Number.NaN;
-  return Math.round(Number(t.replace(",", ".")) * 100);
-}
+export { centAusEingabe as centAus } from "@lumiva/domain";

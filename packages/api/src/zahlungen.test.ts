@@ -455,6 +455,36 @@ describe("Kassieren nach der Sitzung", () => {
     await kassieren(c.id);
     const voll = await api.honorarnoten.ausstellen({ patientId, terminIds: [c.id] });
     expect((await api.honorarnoten.liste()).find((n) => n.id === voll.id)?.bezahltAm).toBe(heute);
+
+    // Beim Kassieren geänderter Betrag: wird das Honorar der Sitzung und steht so auf der Note.
+    const d = await sitzung("2026-10-06");
+    await api.termine.status({ id: d.id, status: "erledigt" });
+    const ermaessigt = await api.zahlungen.kassieren({
+      terminId: d.id,
+      betragCent: 7550,
+      zahlungsart: "Bar",
+    });
+    expect(ermaessigt.betragCent).toBe(7550);
+    expect(letzte(/\/invoices$/)?.body).toMatchObject({ items: [{ price: 75.5 }] });
+    const [geaendert] = await api.termine.zeitraum({
+      von: new Date("2026-10-06T00:00:00Z"),
+      bis: new Date("2026-10-07T00:00:00Z"),
+    });
+    expect(geaendert?.honorarCent).toBe(7550);
+    const dNote = await api.honorarnoten.ausstellen({ patientId, terminIds: [d.id] });
+    expect((await api.honorarnoten.liste()).find((n) => n.id === dNote.id)).toMatchObject({
+      summeCent: 7550,
+      bezahltAm: heute,
+    });
+    const geaendertProtokoll = await db
+      .select()
+      .from(schema.protokoll)
+      .where(and(eq(schema.protokoll.objektId, d.id), eq(schema.protokoll.aktion, "honorar")));
+    expect(geaendertProtokoll[0]?.details).toEqual({ vorherCent: 9000, betragCent: 7550 });
+    // Ungültige Beträge lehnt die API ab.
+    await expect(
+      api.zahlungen.kassieren({ terminId: d.id, betragCent: 0, zahlungsart: "Bar" }),
+    ).rejects.toThrow();
   });
 
   it("Karte mit Tap to Pay: parkt den Beleg, erkennt das Kassieren in der helloCash-App", async () => {
@@ -475,7 +505,7 @@ describe("Kassieren nach der Sitzung", () => {
       return t;
     };
     const a = await sitzung("2026-12-01");
-    // Erst nach „Erledigt“.
+    // Erst nach „Sitzung beendet“.
     await expect(api.zahlungen.parken({ terminId: a.id })).rejects.toMatchObject({
       code: "CONFLICT",
     });

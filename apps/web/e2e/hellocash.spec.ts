@@ -105,7 +105,7 @@ test("helloCash: Sitzung gleich danach bar kassieren", async ({ page }) => {
   await expect(zeile.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
 });
 
-test("helloCash: nach „Erledigt“ mit Tap to Pay kassieren oder später bezahlen", async ({
+test("helloCash: nach „Sitzung beendet“ mit Tap to Pay kassieren oder später bezahlen", async ({
   page,
 }) => {
   await neuePraxis(page);
@@ -128,7 +128,7 @@ test("helloCash: nach „Erledigt“ mit Tap to Pay kassieren oder später bezah
 
   await page.goto("/");
   const clara = page.getByRole("listitem").filter({ hasText: "Clara Moser" });
-  await clara.getByRole("button", { name: "Erledigt" }).click();
+  await clara.getByRole("button", { name: "Sitzung beendet" }).click();
   const fenster = page.getByRole("dialog", { name: "Kassieren" });
   await expect(fenster.getByRole("heading", { name: "Wie wird bezahlt?" })).toBeVisible();
   await fenster.getByRole("button", { name: "Karte · Tap to Pay" }).click();
@@ -143,7 +143,7 @@ test("helloCash: nach „Erledigt“ mit Tap to Pay kassieren oder später bezah
   });
   await fenster.getByRole("button", { name: "Fertig" }).click();
   await expect(clara.locator(".abzeichen", { hasText: "Bezahlt" })).toBeVisible();
-  await expect(clara.getByRole("button", { name: /Kassieren|Erledigt/ })).toHaveCount(0);
+  await expect(clara.getByRole("button", { name: /Kassieren|Sitzung beendet/ })).toHaveCount(0);
 
   const park = (await anfragenAnHellocash()).filter((a) => a.pfad === "/parked-invoices").at(-1);
   expect(park?.body).toMatchObject({
@@ -153,16 +153,27 @@ test("helloCash: nach „Erledigt“ mit Tap to Pay kassieren oder später bezah
 
   // Später bezahlen: Die Sitzung ist erledigt und bleibt zum Kassieren offen.
   const paul = page.getByRole("listitem").filter({ hasText: "Paul Huber" });
-  await paul.getByRole("button", { name: "Erledigt" }).click();
+  await paul.getByRole("button", { name: "Sitzung beendet" }).click();
   await fenster.getByRole("button", { name: "Später bezahlen" }).click();
   await expect(fenster).toHaveCount(0);
   await expect(paul.getByRole("button", { name: "Kassieren € 90,00" })).toBeVisible();
   await paul.getByRole("button", { name: "Kassieren € 90,00" }).click();
+  // Preis laut Sitzungsart, beim Kassieren geändert: gilt für Beleg und Sitzung.
+  const betrag = fenster.getByLabel("Betrag in €");
+  await expect(betrag).toHaveValue("90,00");
+  await betrag.fill("abc");
+  await expect(fenster.getByRole("button", { name: "Bar" })).toBeDisabled();
+  await betrag.fill("70");
+  await expect(fenster.getByText("Statt € 90,00 laut Sitzungsart")).toBeVisible();
   await fenster.getByRole("button", { name: "Bar" }).click();
   await expect(fenster.getByText(/Bezahlt \(Bar\)/)).toBeVisible();
+  const beleg = (await anfragenAnHellocash()).filter((a) => a.pfad === "/invoices").at(-1);
+  expect(beleg?.body).toMatchObject({ items: [{ price: 70 }] });
 });
 
-test("Mollie: nach „Erledigt“ erscheint die Zahlung gleich in der Mollie-App", async ({ page }) => {
+test("Mollie: nach „Sitzung beendet“ erscheint die Zahlung gleich in der Mollie-App", async ({
+  page,
+}) => {
   await neuePraxis(page);
   await kasseEinrichten(page);
   await page.goto("/einstellungen");
@@ -183,7 +194,7 @@ test("Mollie: nach „Erledigt“ erscheint die Zahlung gleich in der Mollie-App
 
   await page.goto("/");
   const lena = page.getByRole("listitem").filter({ hasText: "Lena Gruber" });
-  await lena.getByRole("button", { name: "Erledigt" }).click();
+  await lena.getByRole("button", { name: "Sitzung beendet" }).click();
   const fenster = page.getByRole("dialog", { name: "Kassieren" });
   await fenster.getByRole("button", { name: "Karte · Tap to Pay" }).click();
   await expect(

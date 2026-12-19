@@ -130,8 +130,8 @@ export async function erledigteSitzung(page: Page, patientId: string, name = "An
   const termin = page.getByRole("link", { name: new RegExp(`09:00 ${name}`) }).first();
   await expect(termin).toBeVisible();
   await termin.click();
-  await page.getByRole("button", { name: "Erledigt", exact: true }).click();
-  await expect(page.locator("aside").getByText("Erledigt").first()).toBeVisible();
+  await page.getByRole("button", { name: "Sitzung beendet", exact: true }).click();
+  await expect(page.locator("aside").getByText("Sitzung beendet").first()).toBeVisible();
 }
 
 export async function dokuMitDiagnose(page: Page, patientId: string, text = "Erstgespräch") {

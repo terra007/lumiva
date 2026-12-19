@@ -36,7 +36,7 @@ function Inhalt({ termin: t, schliessen }: { termin: Termin; schliessen: () => v
   const [datum, setDatum] = useState(wienDatum(t.beginn));
   const [zeit, setZeit] = useState<string | null>(uhrzeit(t.beginn));
   const fertig = () => termineNeuLaden(qc, trpc);
-  // Nach „Erledigt“ gleich fragen, wie bezahlt wird.
+  // Nach „Sitzung beendet“ gleich fragen, wie bezahlt wird.
   const [gleichKassieren, setGleichKassieren] = useState(false);
   const status = useMutation(
     trpc.termine.status.mutationOptions({
@@ -93,7 +93,7 @@ function Inhalt({ termin: t, schliessen }: { termin: Termin; schliessen: () => v
         {t.serieId && <Abzeichen text="Serie" art="geplant" />}
       </View>
       <KassierenKnopf
-        // Neu aufbauen, damit es nach „Erledigt“ gleich aufgeklappt beginnt.
+        // Neu aufbauen, damit es nach „Sitzung beendet“ gleich aufgeklappt beginnt.
         key={gleichKassieren ? "nach-erledigt" : "termin"}
         terminId={t.id}
         kassieren={t.kassieren}
