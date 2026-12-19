@@ -127,6 +127,7 @@ test("Praxisdaten und Honorare in den Einstellungen ändern", async ({ page }) =
   await page.goto("/einstellungen");
   await page.getByLabel("Telefon", { exact: true }).fill("+43 1 234 56 78");
   await page.getByLabel("Behandlungsmethode").fill("Hypnosepsychotherapie");
+  await page.getByLabel("Name auf Stempel und Honorarnote").fill("Mag. Maria Muster-Huber");
   await page
     .getByLabel("Stempel: Zeilen zwischen Name und Anschrift")
     .fill("Praxis für\nPsychotherapie\nHypnose");
@@ -137,9 +138,19 @@ test("Praxisdaten und Honorare in den Einstellungen ändern", async ({ page }) =
   await expect(page.getByLabel("Telefon", { exact: true })).toHaveValue("+43 1 234 56 78");
   await expect(page.getByLabel("Behandlungsmethode")).toHaveValue("Hypnosepsychotherapie");
 
+  // Sitzungsart löschen, nach Rückfrage.
+  const arten = page.locator("section", { hasText: "Sitzungsarten und Honorare" });
+  page.once("dialog", (d) => d.accept());
+  await arten.getByRole("button", { name: "Sitzungsart „Paarsitzung“ löschen" }).click();
+  await expect(
+    arten.getByRole("button", { name: "Sitzungsart „Paarsitzung“ löschen" }),
+  ).toHaveCount(0);
+  await expect(arten.getByLabel("Name der Sitzungsart").first()).toBeVisible();
+
   // Vorschau des Stempels, dann eine fotografierte Unterschrift (dunkler Strich auf hellem Papier).
   const karte = page.locator("section", { hasText: "Stempel und Unterschrift" });
   await expect(karte.getByText("Hypnose", { exact: true })).toBeVisible();
+  await expect(karte.getByText("Mag. Maria Muster-Huber")).toBeVisible();
   await expect(karte.getByText("Tel.: +43 1 234 56 78")).toBeVisible();
   const foto = await page.evaluate(() => {
     const c = document.createElement("canvas");
@@ -216,6 +227,9 @@ test("Orte, Warnung vor Überschneidung und Tag- und Monatsansicht im Kalender",
   // Zur PLZ wird der Ort nachgeschlagen; von Hand Geschriebenes bleibt beim Ändern der PLZ.
   await orte.getByLabel("PLZ").nth(0).fill("1010");
   await expect(orte.getByLabel("Ort laut Anschrift").nth(0)).toHaveValue("Wien");
+  // Ohne Orte steht eine leere Zeile da; weitere kommen erst mit „Ort hinzufügen“.
+  await expect(orte.getByLabel("Ort", { exact: true })).toHaveCount(1);
+  await orte.getByRole("button", { name: "+ Ort hinzufügen" }).click();
   await orte.getByLabel("Ort", { exact: true }).nth(1).fill("Eggendorf im Thale");
   await orte.getByLabel("Ort laut Anschrift").nth(1).fill("Eggendorf im Thale");
   await orte.getByLabel("PLZ").nth(1).fill("1100");
@@ -275,6 +289,8 @@ test("Orte, Warnung vor Überschneidung und Tag- und Monatsansicht im Kalender",
   await expect(orte.getByLabel("Ort", { exact: true }).nth(0)).toHaveValue("Eggendorf im Thale");
   await expect(orte.getByLabel("Straße", { exact: true }).nth(0)).toHaveValue("Hauptstraße 1");
   await expect(orte.getByRole("button", { name: "Ort „Wien“ löschen" })).toHaveCount(0);
+  // Nur hinterlegte Orte, keine leere Zeile.
+  await expect(orte.getByLabel("Ort", { exact: true })).toHaveCount(1);
   // Der Termin in Wien bleibt.
   await page.goto("/kalender?ansicht=tag&am=2026-11-11");
   await expect(

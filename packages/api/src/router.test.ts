@@ -169,6 +169,7 @@ describe("LUMIVA-API", () => {
       iban: e.iban,
       behandlungsmethode: "Hypnosepsychotherapie",
       stempel: "Praxis für\r\nPsychotherapie\r\nHypnose",
+      stempelName: "Mag. Maria Test",
     });
     await expect(
       api.praxis.unterschriftSpeichern({ png: Buffer.from("<svg/>").toString("base64") }),
@@ -180,6 +181,7 @@ describe("LUMIVA-API", () => {
     expect(await api.praxis.einstellungen()).toMatchObject({
       behandlungsmethode: "Hypnosepsychotherapie",
       stempel: "Praxis für\nPsychotherapie\nHypnose",
+      stempelName: "Mag. Maria Test",
       unterschrift: `data:image/png;base64,${PNG_1X1}`,
     });
     const note = await api.honorarnoten.ausstellen({
@@ -202,6 +204,54 @@ describe("LUMIVA-API", () => {
     await api.praxis.unterschriftEntfernen();
     expect((await api.praxis.einstellungen()).unterschrift).toBeNull();
     expect(mitBild((await api.honorarnoten.pdf({ id: note.id })).base64)).toBe(true);
+    // Der Name auf dem Stempel (mit Titel) steht in der Note.
+    const [gespeichert] = await db
+      .select()
+      .from(schema.honorarnoten)
+      .where(eq(schema.honorarnoten.id, note.id));
+    const zugang = (await kontextFuer(maria)).praxis;
+    expect(
+      JSON.parse(
+        entschluesseln(
+          gespeichert?.inhaltEnc ?? "",
+          zugang?.schluessel ?? Buffer.alloc(0),
+          `honorarnoten.inhalt:${note.id}`,
+        ),
+      ).therapeut.name,
+    ).toBe("Mag. Maria Test");
+
+    // Sitzungsart löschen: unbenutzte ganz; benutzte bleibt für ihre Termine, ist aber nicht mehr
+    // zu wählen.
+    const arten = await api.praxis.sitzungsarten();
+    const paar = arten.find((a) => a.name === "Paarsitzung")?.id ?? "";
+    const doppel = arten.find((a) => a.name === "Doppelsitzung")?.id ?? "";
+    await api.termine.anlegen({
+      patientId,
+      sitzungsartId: doppel,
+      beginn: new Date("2026-09-15T08:00:00Z"),
+    });
+    await api.praxis.sitzungsartLoeschen({ id: paar });
+    await api.praxis.sitzungsartLoeschen({ id: doppel });
+    expect((await api.praxis.sitzungsarten()).map((a) => a.name)).toEqual([
+      "Einzelsitzung",
+      "Erster Kontakt",
+    ]);
+    const artRoh = (id: string) =>
+      db.select().from(schema.sitzungsarten).where(eq(schema.sitzungsarten.id, id));
+    expect(await artRoh(paar)).toEqual([]);
+    expect((await artRoh(doppel))[0]?.geloeschtAm).toBeInstanceOf(Date);
+    const [alterTermin] = await api.termine.zeitraum({
+      von: new Date("2026-09-15"),
+      bis: new Date("2026-09-16"),
+    });
+    expect(alterTermin?.sitzungsart).toBe("Doppelsitzung");
+    await expect(
+      api.termine.anlegen({
+        patientId,
+        sitzungsartId: doppel,
+        beginn: new Date("2026-09-22T08:00:00Z"),
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
 
     // Abgerechnete Termine lassen sich nicht mehr umstellen; nach Storno wieder abrechenbar.
     await expect(

@@ -162,6 +162,13 @@
       "when": 1797709545629,
       "tag": "0022_stempel_unterschrift",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797711592825,
+      "tag": "0023_sitzungsart_loeschen",
+      "breakpoints": true
     }
   ]
 }

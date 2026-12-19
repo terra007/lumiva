@@ -14,10 +14,11 @@ import {
   mollieTrennen,
   orteSpeichern,
   praxisSpeichern,
+  sitzungsartLoeschen,
   sitzungsartSpeichern,
 } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
-import { OrtZeile } from "./ort-zeile";
+import { OrtHinzufuegen, OrtZeile } from "./ort-zeile";
 import { Sicherheit } from "./sicherheit";
 import { StempelVorschau, UnterschriftHochladen } from "./stempel";
 
@@ -63,6 +64,13 @@ export default async function Einstellungen() {
               <Feld name="email" label="E-Mail" typ="email" wert={e.email} />
             </div>
             <Feld name="iban" label="IBAN" wert={e.iban} />
+            <Feld
+              name="stempelName"
+              label="Name auf Stempel und Honorarnote"
+              wert={e.stempelName}
+              placeholder={e.kontoName}
+              hinweis="Mit Titel, z. B. „Mag. Vorname Nachname“. Leer: der Name deines Kontos."
+            />
             <label className="etikett">
               Stempel: Zeilen zwischen Name und Anschrift
               <textarea
@@ -98,7 +106,7 @@ export default async function Einstellungen() {
             ].map((anschrift) => (
               <StempelVorschau
                 key={anschrift}
-                name={e.benutzerName}
+                name={e.stempelName || e.kontoName}
                 zeilen={e.stempel || e.berufsbezeichnung}
                 anschrift={anschrift}
                 telefon={e.telefon}
@@ -114,32 +122,30 @@ export default async function Einstellungen() {
         <p className="text-muted text-sm">
           Wenn du an mehreren Orten arbeitest: Beim Termin wählst du dann den Ort, im Kalender zeigt
           ihn ein kleines Symbol. Mit Anschrift steht sie als Rechnungsadresse auf der Honorarnote,
-          wenn die Sitzungen dort stattfanden; sonst die Anschrift der Praxis. Leere Zeilen werden
-          ignoriert. Nur die Rechnungsadresse löschen: Straße, PLZ und Ort leeren; den Ort ganz
-          löschen: „Löschen“. Beides gilt erst mit „Speichern“.
+          wenn die Sitzungen dort stattfanden; sonst die Anschrift der Praxis. Nur die
+          Rechnungsadresse löschen: Straße, PLZ und Ort leeren; den Ort ganz löschen: „Löschen“.
+          Beides gilt erst mit „Speichern“.
         </p>
         <Formular aktion={orteSpeichern} knopf="Speichern">
           <fieldset disabled={!inhaber} className="flex flex-col gap-4">
-            {/* Bestehende Orte und zwei leere Zeilen für neue. */}
-            {[...e.terminOrte, "", ""]
-              .slice(0, Math.max(e.terminOrte.length + 1, 2))
-              .map((name, i) => {
-                const a = e.ortAnschriften[name];
-                return (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: feste Reihenfolge der Zeilen
-                  <OrtZeile key={i} name={name} inhaber={inhaber}>
-                    <Feld name="ortName" label="Ort" wert={name} />
-                    <Feld name="ortStrasse" label="Straße" wert={a?.strasse ?? ""} />
-                    <PlzOrtFelder
-                      className="contents"
-                      namen={{ plz: "ortPlz", ort: "ortOrt" }}
-                      ortLabel="Ort laut Anschrift"
-                      plz={a?.plz}
-                      ort={a?.ort}
-                    />
-                  </OrtZeile>
-                );
-              })}
+            {/* Nur die hinterlegten Orte; weitere mit „Ort hinzufügen“. */}
+            {e.terminOrte.map((name) => {
+              const a = e.ortAnschriften[name];
+              return (
+                <OrtZeile key={name} name={name} inhaber={inhaber}>
+                  <Feld name="ortName" label="Ort" wert={name} />
+                  <Feld name="ortStrasse" label="Straße" wert={a?.strasse ?? ""} />
+                  <PlzOrtFelder
+                    className="contents"
+                    namen={{ plz: "ortPlz", ort: "ortOrt" }}
+                    ortLabel="Ort laut Anschrift"
+                    plz={a?.plz}
+                    ort={a?.ort}
+                  />
+                </OrtZeile>
+              );
+            })}
+            {inhaber && <OrtHinzufuegen leer={e.terminOrte.length === 0} />}
           </fieldset>
         </Formular>
       </section>
@@ -148,7 +154,7 @@ export default async function Einstellungen() {
         {!inhaber && <p className="text-muted text-sm">Nur der Inhaber ändert Honorare.</p>}
         <fieldset disabled={!inhaber} className="flex flex-col gap-4">
           {/* Spaltenköpfe einmal oben statt in jeder Zeile; die Felder tragen eigene Namen. */}
-          <div className="hidden grid-cols-[1fr_6rem_7rem_6rem_6.5rem] gap-2 border-line border-b pb-2 font-medium text-muted text-xs uppercase tracking-wide sm:grid">
+          <div className="hidden grid-cols-[1fr_6rem_7rem_6rem_6.5rem] gap-2 border-line border-b pb-2 sm:mr-24 font-medium text-muted text-xs uppercase tracking-wide sm:grid">
             <span>Name</span>
             <span>Minuten</span>
             <span>Honorar €</span>
@@ -157,12 +163,12 @@ export default async function Einstellungen() {
           </div>
           <ul className="-mt-2 flex flex-col divide-y divide-line">
             {arten.map((a) => (
-              <li key={a.id} className="py-2">
+              <li key={a.id} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-start">
                 <Formular
                   aktion={sitzungsartSpeichern}
                   knopf="Speichern"
                   knopfKlasse="knopf-zweit w-full"
-                  className="grid grid-cols-3 items-start gap-2 sm:grid-cols-[1fr_6rem_7rem_6rem_6.5rem] [&>div]:col-span-3 [&>p]:col-span-full sm:[&>div]:col-span-1"
+                  className="grid flex-1 grid-cols-3 items-start gap-2 sm:grid-cols-[1fr_6rem_7rem_6rem_6.5rem] [&>div]:col-span-3 [&>p]:col-span-full sm:[&>div]:col-span-1"
                 >
                   <input type="hidden" name="id" value={a.id} />
                   <input
@@ -200,6 +206,16 @@ export default async function Einstellungen() {
                     <option value="nein">Inaktiv</option>
                   </select>
                 </Formular>
+                {inhaber && (
+                  <AktionsKnopf
+                    aktion={sitzungsartLoeschen}
+                    felder={{ id: a.id }}
+                    text="Löschen"
+                    klasse="knopf-zweit w-full sm:w-22"
+                    titel={`Sitzungsart „${a.name}“ löschen`}
+                    bestaetigen={`„${a.name}“ löschen? Bestehende Termine und Honorarnoten behalten sie.`}
+                  />
+                )}
               </li>
             ))}
           </ul>

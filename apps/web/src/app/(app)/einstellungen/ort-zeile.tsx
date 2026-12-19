@@ -1,5 +1,6 @@
 "use client";
 import { type ReactNode, useState } from "react";
+import { Feld, PlzOrtFelder } from "@/components/formular";
 
 /**
  * Zeile eines Orts mit Rechnungsadresse. „Löschen“ nimmt sie aus dem Formular; erst „Speichern“
@@ -39,5 +40,35 @@ export function OrtZeile({
         </button>
       )}
     </div>
+  );
+}
+
+/** Leere Zeilen für neue Orte, erst auf Knopfdruck; ohne Orte gleich eine. */
+export function OrtHinzufuegen({ leer }: { leer: boolean }) {
+  const [zeilen, setZeilen] = useState<number[]>(leer ? [0] : []);
+  return (
+    <>
+      {zeilen.map((z) => (
+        <div
+          key={z}
+          className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-[10rem_1fr_5rem_1fr] sm:items-end"
+        >
+          <Feld name="ortName" label="Ort" />
+          <Feld name="ortStrasse" label="Straße" />
+          <PlzOrtFelder
+            className="contents"
+            namen={{ plz: "ortPlz", ort: "ortOrt" }}
+            ortLabel="Ort laut Anschrift"
+          />
+        </div>
+      ))}
+      <button
+        type="button"
+        className="verweis self-start"
+        onClick={() => setZeilen((z) => [...z, z.length])}
+      >
+        + Ort hinzufügen
+      </button>
+    </>
   );
 }

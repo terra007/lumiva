@@ -16,6 +16,8 @@ export function RechnungsortWahl({
 }) {
   const eintraege = Object.entries(orte);
   if (eintraege.length === 0) return null;
+  // Hat ein Ort dieselbe Anschrift wie die Praxis, stünde sie sonst zweimal zur Wahl.
+  const praxisDoppelt = eintraege.some(([, a]) => anschriftText(a) === anschriftText(praxis));
   return (
     <Auswahl
       name="rechnungsort"
@@ -24,7 +26,7 @@ export function RechnungsortWahl({
       optionen={[
         { wert: "", text: "Nach dem Ort der Sitzungen" },
         ...eintraege.map(([name, a]) => ({ wert: name, text: `${name}: ${anschriftText(a)}` })),
-        { wert: "praxis", text: `Praxis: ${anschriftText(praxis)}` },
+        ...(praxisDoppelt ? [] : [{ wert: "praxis", text: `Praxis: ${anschriftText(praxis)}` }]),
       ]}
     />
   );
