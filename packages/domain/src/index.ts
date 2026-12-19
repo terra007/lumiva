@@ -7,6 +7,7 @@ export * from "./icd10";
 export * from "./kennzahlen";
 export * from "./person";
 export * from "./postleitzahl";
+export * from "./serie";
 export * from "./termine";
 export * from "./zahlung";
 export * from "./zeit";

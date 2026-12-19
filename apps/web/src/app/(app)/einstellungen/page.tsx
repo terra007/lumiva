@@ -17,6 +17,7 @@ import {
   sitzungsartSpeichern,
 } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
+import { OrtZeile } from "./ort-zeile";
 import { Sicherheit } from "./sicherheit";
 
 export default async function Einstellungen() {
@@ -70,7 +71,8 @@ export default async function Einstellungen() {
           Wenn du an mehreren Orten arbeitest: Beim Termin wählst du dann den Ort, im Kalender zeigt
           ihn ein kleines Symbol. Mit Anschrift steht sie als Rechnungsadresse auf der Honorarnote,
           wenn die Sitzungen dort stattfanden; sonst die Anschrift der Praxis. Leere Zeilen werden
-          ignoriert.
+          ignoriert. Nur die Rechnungsadresse löschen: Straße, PLZ und Ort leeren; den Ort ganz
+          löschen: „Löschen“. Beides gilt erst mit „Speichern“.
         </p>
         <Formular aktion={orteSpeichern} knopf="Speichern">
           <fieldset disabled={!inhaber} className="flex flex-col gap-4">
@@ -80,11 +82,8 @@ export default async function Einstellungen() {
               .map((name, i) => {
                 const a = e.ortAnschriften[name];
                 return (
-                  <div
-                    // biome-ignore lint/suspicious/noArrayIndexKey: feste Reihenfolge der Zeilen
-                    key={i}
-                    className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-[10rem_1fr_5rem_1fr]"
-                  >
+                  // biome-ignore lint/suspicious/noArrayIndexKey: feste Reihenfolge der Zeilen
+                  <OrtZeile key={i} name={name} inhaber={inhaber}>
                     <Feld name="ortName" label="Ort" wert={name} />
                     <Feld name="ortStrasse" label="Straße" wert={a?.strasse ?? ""} />
                     <PlzOrtFelder
@@ -94,7 +93,7 @@ export default async function Einstellungen() {
                       plz={a?.plz}
                       ort={a?.ort}
                     />
-                  </div>
+                  </OrtZeile>
                 );
               })}
           </fieldset>
