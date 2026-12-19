@@ -31,6 +31,7 @@ import {
   abwesenheitText,
   FEIERTAG_KLASSE,
 } from "./abwesenheiten";
+import { WiederholungFelder } from "./wiederholung";
 
 const START = 7;
 const ENDE = 21;
@@ -692,18 +693,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                 {orte.length > 0 && (
                   <Auswahl name="ort" label="Ort" pflicht wert="" optionen={ortOptionen(orte)} />
                 )}
-                <Auswahl
-                  name="anzahl"
-                  label="Wiederholen"
-                  wert="1"
-                  optionen={[
-                    { wert: "1", text: "Einmalig" },
-                    ...[4, 8, 10, 12, 20].map((n) => ({
-                      wert: String(n),
-                      text: `Wöchentlich, ${n} Termine`,
-                    })),
-                  ]}
-                />
+                <WiederholungFelder datum={vorschlag.datum} />
               </Formular>
             )}
           </section>

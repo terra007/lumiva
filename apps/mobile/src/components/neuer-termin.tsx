@@ -1,7 +1,7 @@
-import { wienZuDate } from "@lumiva/domain";
+import { formatDatum, tageAddieren, wienZuDate } from "@lumiva/domain";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
-import { Pressable } from "react-native";
+import { Alert, Pressable } from "react-native";
 import { Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
 import { euro, fehlerText } from "@/lib/format";
@@ -24,9 +24,22 @@ import {
 
 export type Vorschlag = { datum: string; uhrzeit: string; patientId?: string };
 
+/** Rhythmus in Wochen; 0 = einmalig. */
 const WIEDERHOLEN = [
-  { wert: "1", text: "Einmalig" },
-  ...[4, 8, 10, 12, 20].map((n) => ({ wert: String(n), text: `Wöchentlich, ${n}×` })),
+  { wert: "0", text: "Einmalig" },
+  { wert: "1", text: "Jede Woche" },
+  { wert: "2", text: "Alle 2 Wochen" },
+  { wert: "3", text: "Alle 3 Wochen" },
+  { wert: "4", text: "Alle 4 Wochen" },
+];
+const ENDE = [
+  { wert: "anzahl", text: "Nach Anzahl" },
+  { wert: "bis", text: "An einem Tag" },
+] as const;
+const ANZAHLEN = [4, 6, 8, 10, 12, 15, 20].map((n) => ({ wert: String(n), text: `${n} Termine` }));
+const AUSLASSEN = [
+  { wert: "ja", text: "Feiertage und Abwesenheiten auslassen" },
+  { wert: "nein", text: "Nichts auslassen" },
 ];
 
 /** „Neuer Termin“ als Blatt. Meldet beim Schließen den Tag des angelegten Termins. */
@@ -68,12 +81,22 @@ function Formular({
   const [artId, setArtId] = useState<string>();
   const [datum, setDatum] = useState(vorschlag.datum);
   const [zeit, setZeit] = useState<string | null>(vorschlag.uhrzeit);
-  const [anzahl, setAnzahl] = useState("1");
+  const [abstand, setAbstand] = useState("0");
+  const [ende, setEnde] = useState<"anzahl" | "bis">("anzahl");
+  const [anzahl, setAnzahl] = useState("10");
+  const [bis, setBis] = useState(() => tageAddieren(vorschlag.datum, 12 * 7));
+  const [auslassen, setAuslassen] = useState("ja");
   const [ort, setOrt] = useState<string>();
   const anlegen = useMutation(
     trpc.termine.anlegen.mutationOptions({
-      onSuccess: () => {
+      onSuccess: (e) => {
         termineNeuLaden(qc, trpc);
+        // Ausgelassene Tage einer Serie nennen, damit nichts still fehlt.
+        if (e.ausgelassen.length > 0)
+          Alert.alert(
+            `${e.anzahl} Termine angelegt`,
+            `Ausgelassen: ${e.ausgelassen.map((a) => `${formatDatum(a.datum)} (${a.grund})`).join(", ")}.`,
+          );
         fertig(datum);
       },
     }),
@@ -176,7 +199,29 @@ function Formular({
       )}
 
       <Etikett text="Wiederholen" />
-      <Chips beschriftung="Wiederholen" optionen={WIEDERHOLEN} wert={anzahl} aendern={setAnzahl} />
+      <Chips
+        beschriftung="Wiederholen"
+        optionen={WIEDERHOLEN}
+        wert={abstand}
+        aendern={setAbstand}
+      />
+      {abstand !== "0" && (
+        <>
+          <Etikett text="Endet" />
+          <Chips beschriftung="Endet" optionen={[...ENDE]} wert={ende} aendern={setEnde} />
+          {ende === "anzahl" ? (
+            <Chips beschriftung="Anzahl" optionen={ANZAHLEN} wert={anzahl} aendern={setAnzahl} />
+          ) : (
+            <DatumWahl wert={bis < datum ? datum : bis} aendern={setBis} />
+          )}
+          <Chips
+            beschriftung="Auslassen"
+            optionen={AUSLASSEN}
+            wert={auslassen}
+            aendern={setAuslassen}
+          />
+        </>
+      )}
 
       {anlegen.error && <Fehler text={fehlerText(anlegen.error)} />}
       <Knopf
@@ -188,7 +233,15 @@ function Formular({
             patientId: patient.id,
             sitzungsartId: art.id,
             beginn: wienZuDate(datum, zeit),
-            anzahl: Number(anzahl),
+            ...(abstand === "0"
+              ? { anzahl: 1 }
+              : {
+                  abstandWochen: Number(abstand),
+                  ...(ende === "bis"
+                    ? { bis: bis < datum ? datum : bis }
+                    : { anzahl: Number(anzahl) }),
+                  auslassen: auslassen === "ja",
+                }),
             ort: ort ?? null,
           });
         }}
