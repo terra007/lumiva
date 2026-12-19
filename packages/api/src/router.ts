@@ -3,7 +3,6 @@ import { aufgabenRouter } from "./routers/aufgaben";
 import { dokuRouter } from "./routers/doku";
 import { honorarnotenRouter } from "./routers/honorarnoten";
 import { kennzahlenRouter } from "./routers/kennzahlen";
-import { kiRouter } from "./routers/ki";
 import { patientenRouter } from "./routers/patienten";
 import { praxisRouter } from "./routers/praxis";
 import { termineRouter } from "./routers/termine";
@@ -22,7 +21,6 @@ export const appRouter = router({
   aufgaben: aufgabenRouter,
   uebersicht: uebersichtRouter,
   kennzahlen: kennzahlenRouter,
-  ki: kiRouter,
   zahlungen: zahlungenRouter,
 });
 

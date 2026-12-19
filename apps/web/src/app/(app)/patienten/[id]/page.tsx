@@ -3,7 +3,6 @@ import { DokuText } from "@/components/doku-text";
 import { AktionsKnopf, Formular } from "@/components/formular";
 import { Icd10Auswahl } from "@/components/icd10-auswahl";
 import { Kassieren, KassierenKnopf } from "@/components/kassieren";
-import { KiAufnahme } from "@/components/ki-aufnahme";
 import { BezahltAbzeichen, NotenStatus } from "@/components/noten-status";
 import { RechnungsortWahl } from "@/components/rechnungsort-wahl";
 import { Seitenkopf } from "@/components/seitenkopf";
@@ -29,8 +28,7 @@ import {
 import { praxisApi } from "@/server/lumiva";
 
 const DOKU_ANSICHTEN = {
-  zusammenfassungen: "Zusammenfassungen",
-  transkripte: "Transkripte",
+  eintraege: "Einträge",
   papierkorb: "Papierkorb",
 } as const;
 type DokuAnsicht = keyof typeof DOKU_ANSICHTEN;
@@ -41,13 +39,13 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
   const ansicht: DokuAnsicht =
     typeof gewaehlteAnsicht === "string" && gewaehlteAnsicht in DOKU_ANSICHTEN
       ? (gewaehlteAnsicht as DokuAnsicht)
-      : "zusammenfassungen";
+      : "eintraege";
   const lumiva = await praxisApi();
   const ich = await lumiva.praxis.ich();
   const darfAkte = ich.praxis?.rolle !== "assistenz";
   const jetzt = new Date();
   const p = await lumiva.patienten.details({ id });
-  const [termine, doku, offen, noten, aufgaben, kiVerfuegbar, zahlung, praxis] = await Promise.all([
+  const [termine, doku, offen, noten, aufgaben, zahlung, praxis] = await Promise.all([
     lumiva.termine.zeitraum({
       von: new Date(jetzt.getTime() - 300 * 24 * 60 * 60_000),
       bis: new Date(jetzt.getTime() + 90 * 24 * 60 * 60_000),
@@ -57,7 +55,6 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
     lumiva.honorarnoten.offen({ patientId: id }),
     lumiva.honorarnoten.liste({ patientId: id }),
     lumiva.aufgaben.liste({ patientId: id }),
-    darfAkte ? lumiva.ki.verfuegbar() : Promise.resolve(false),
     lumiva.zahlungen.verfuegbar(),
     lumiva.praxis.einstellungen(),
   ]);
@@ -69,16 +66,10 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
   const letzteSitzung = zurSitzung.find((t) => t.beginn < jetzt);
   const aktiv = doku.filter((e) => !e.geloeschtAm);
   const anzahl: Record<DokuAnsicht, number> = {
-    zusammenfassungen: aktiv.length,
-    transkripte: aktiv.filter((e) => e.transkript).length,
+    eintraege: aktiv.length,
     papierkorb: doku.length - aktiv.length,
   };
-  const sichtbar =
-    ansicht === "papierkorb"
-      ? doku.filter((e) => e.geloeschtAm)
-      : ansicht === "transkripte"
-        ? aktiv.filter((e) => e.transkript)
-        : aktiv;
+  const sichtbar = ansicht === "papierkorb" ? doku.filter((e) => e.geloeschtAm) : aktiv;
   const kommend = termine.filter((t) => t.beginn >= jetzt);
 
   return (
@@ -173,7 +164,6 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
                   </label>
                   <Icd10Auswahl name="diagnoseIcd10" label="Diagnosen (ICD-10)" />
                 </div>
-                {kiVerfuegbar && <KiAufnahme patientId={p.id} />}
                 <label className="etikett">
                   Eintrag
                   <textarea
@@ -214,11 +204,7 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
               )}
               {sichtbar.length === 0 && (
                 <p className="text-muted text-sm">
-                  {ansicht === "transkripte"
-                    ? "Noch keine Transkripte. Sie entstehen mit „Diktat aufnehmen“ oder „Sitzung aufnehmen“."
-                    : ansicht === "papierkorb"
-                      ? "Der Papierkorb ist leer."
-                      : "Noch keine Einträge."}
+                  {ansicht === "papierkorb" ? "Der Papierkorb ist leer." : "Noch keine Einträge."}
                 </p>
               )}
               <ol className="flex flex-col divide-y divide-line">
@@ -261,8 +247,7 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
                     <DokuText
                       key={`${ansicht}-${e.id}`}
                       id={e.id}
-                      feld={ansicht === "transkripte" ? "transkript" : "inhalt"}
-                      text={(ansicht === "transkripte" ? e.transkript : e.inhalt) ?? ""}
+                      text={e.inhalt}
                       bearbeitbar={!e.geloeschtAm}
                     />
                   </li>

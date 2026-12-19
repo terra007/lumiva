@@ -23,7 +23,6 @@ const FELDNAMEN: Record<string, string> = {
   iban: "IBAN",
   inhalt: "Text",
   diagnoseIcd10: "Diagnose",
-  transkript: "Transkript",
   titel: "Titel",
   terminIds: "Termine",
   haendlerCode: "Händlercode",
@@ -273,18 +272,13 @@ export async function dokuAnlegen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
         .getAll("diagnoseIcd10")
         .map(String)
         .filter((c) => c.trim()),
-      transkript: optional(d, "transkript"),
     }),
   );
 }
 
 export async function dokuBearbeiten(_: Ergebnis, d: FormData): Promise<Ergebnis> {
   return ausfuehren(async () =>
-    (await api()).doku.bearbeiten(
-      s(d, "feld") === "transkript"
-        ? { id: s(d, "id"), transkript: s(d, "text") }
-        : { id: s(d, "id"), inhalt: s(d, "text") },
-    ),
+    (await api()).doku.bearbeiten({ id: s(d, "id"), inhalt: s(d, "text") }),
   );
 }
 
@@ -436,17 +430,6 @@ export async function aufgabeAnlegen(_: Ergebnis, d: FormData): Promise<Ergebnis
       patientId: optional(d, "patientId"),
     }),
   );
-}
-
-/** Geprüfte Vorschläge aus einem Diktat übernehmen (Felder „titel“ und „faelligAm“ je Zeile). */
-export async function aufgabenUebernehmen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
-  const faellig = d.getAll("faelligAm").map((f) => String(f).trim());
-  const aufgaben = d
-    .getAll("titel")
-    .map((t, i) => ({ titel: String(t).trim(), faelligAm: faellig[i] || undefined }))
-    .filter((a) => a.titel);
-  if (aufgaben.length === 0) return { fehler: "Keine Aufgabe zum Übernehmen." };
-  return ausfuehren(async () => (await api()).aufgaben.anlegenMehrere({ aufgaben }));
 }
 
 export async function aufgabeErledigen(_: Ergebnis, d: FormData): Promise<Ergebnis> {

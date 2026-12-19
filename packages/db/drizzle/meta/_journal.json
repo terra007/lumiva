@@ -134,6 +134,13 @@
       "when": 1797683733773,
       "tag": "0018_zuschussantrag",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797684899721,
+      "tag": "0019_transkript_entfernen",
+      "breakpoints": true
     }
   ]
 }

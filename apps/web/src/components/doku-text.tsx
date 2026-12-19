@@ -2,15 +2,13 @@
 import { startTransition, useActionState, useEffect, useState } from "react";
 import { dokuBearbeiten } from "@/server/aktionen";
 
-/** Text eines Doku-Eintrags mit Bleistift zum Bearbeiten (Zusammenfassung oder Transkript). */
+/** Text eines Doku-Eintrags mit Bleistift zum Bearbeiten. */
 export function DokuText({
   id,
-  feld,
   text,
   bearbeitbar,
 }: {
   id: string;
-  feld: "inhalt" | "transkript";
   text: string;
   bearbeitbar: boolean;
 }) {
@@ -19,7 +17,6 @@ export function DokuText({
   useEffect(() => {
     if (ergebnis?.ok) setOffen(false);
   }, [ergebnis]);
-  const name = feld === "transkript" ? "Transkript" : "Zusammenfassung";
 
   if (!offen)
     return (
@@ -29,8 +26,8 @@ export function DokuText({
           <button
             type="button"
             onClick={() => setOffen(true)}
-            title={`${name} bearbeiten`}
-            aria-label={`${name} bearbeiten`}
+            title="Eintrag bearbeiten"
+            aria-label="Eintrag bearbeiten"
             className="rounded-lg p-1.5 text-muted hover:bg-line/60 hover:text-foreground"
           >
             <Bleistift />
@@ -49,12 +46,11 @@ export function DokuText({
       className="flex flex-col gap-2"
     >
       <input type="hidden" name="id" value={id} />
-      <input type="hidden" name="feld" value={feld} />
       <textarea
         name="text"
-        aria-label={name}
+        aria-label="Text des Eintrags"
         defaultValue={text}
-        required={feld === "inhalt"}
+        required
         rows={Math.min(16, Math.max(4, text.split("\n").length + 1))}
         className="eingabe"
         // biome-ignore lint/a11y/noAutofocus: Fokus folgt dem Klick auf den Bleistift.

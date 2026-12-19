@@ -1,0 +1,1 @@
+ALTER TABLE "doku_eintraege" DROP COLUMN "transkript_enc";

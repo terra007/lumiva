@@ -2,7 +2,6 @@ import type { Ausgaben } from "@lumiva/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { View } from "react-native";
-import { Diktat, type Entwurf } from "@/components/diktat";
 import { ThemedText } from "@/components/themed-text";
 import {
   Abzeichen,
@@ -24,14 +23,10 @@ import { useTRPC } from "@/lib/trpc";
 
 type Eintrag = Ausgaben["doku"]["liste"][number];
 type Art = Eintrag["art"];
-type Ansicht = "zusammenfassungen" | "transkripte" | "papierkorb";
+type Ansicht = "eintraege" | "papierkorb";
 
 const ANSICHT: Record<Ansicht, { titel: string; leer: string }> = {
-  zusammenfassungen: { titel: "Einträge", leer: "Noch keine Einträge." },
-  transkripte: {
-    titel: "Transkripte",
-    leer: "Noch keine Transkripte. Sie entstehen mit „Diktat aufnehmen“ oder „Sitzung aufnehmen“.",
-  },
+  eintraege: { titel: "Einträge", leer: "Noch keine Einträge." },
   papierkorb: { titel: "Papierkorb", leer: "Der Papierkorb ist leer." },
 };
 
@@ -42,31 +37,21 @@ const DOKU_ART: Record<Art, string> = {
   notiz: "Notiz",
 };
 
-function anhaengen(alt: string, neu: string) {
-  return alt.trim() ? `${alt.trim()}\n\n${neu}` : neu;
-}
-
 /**
- * Dokumentation in der Patientenakte, wie in der Web-App: Eintrag schreiben (auch per Diktat),
+ * Dokumentation in der Patientenakte, wie in der Web-App: Eintrag schreiben,
  * Einträge lesen, bearbeiten, löschen und wiederherstellen. Nur für Therapeuten; die Assistenz
  * sieht keine Akteninhalte. Die Einträge bleiben nur im Speicher (React Query), nie auf dem Gerät.
  */
 export function Doku({ patientId, sitzungen }: { patientId: string; sitzungen: Termin[] }) {
   const trpc = useTRPC();
   const liste = useQuery(trpc.doku.liste.queryOptions({ patientId }));
-  // Ob die KI eingerichtet ist, ändert sich nur mit der Server-Konfiguration.
-  const ki = useQuery({
-    ...trpc.ki.verfuegbar.queryOptions(),
-    staleTime: Number.POSITIVE_INFINITY,
-  });
-  const [ansicht, setAnsicht] = useState<Ansicht>("zusammenfassungen");
+  const [ansicht, setAnsicht] = useState<Ansicht>("eintraege");
 
   if (liste.isPending) return <Laden />;
   if (liste.error) return <Fehler text={fehlerText(liste.error)} />;
   const aktiv = liste.data.filter((e) => !e.geloeschtAm);
   const gruppen: Record<Ansicht, Eintrag[]> = {
-    zusammenfassungen: aktiv,
-    transkripte: aktiv.filter((e) => e.transkript),
+    eintraege: aktiv,
     papierkorb: liste.data.filter((e) => e.geloeschtAm),
   };
   const sichtbar = gruppen[ansicht];
@@ -78,7 +63,6 @@ export function Doku({ patientId, sitzungen }: { patientId: string; sitzungen: T
         patientId={patientId}
         sitzungen={sitzungen}
         ersterEintrag={aktiv.length === 0}
-        kiVerfuegbar={ki.data === true}
       />
       <Chips
         beschriftung="Einträge"
@@ -105,11 +89,7 @@ export function Doku({ patientId, sitzungen }: { patientId: string; sitzungen: T
           {sichtbar.map((e, i) => (
             <View key={`${ansicht}-${e.id}`} style={{ gap: Spacing.two }}>
               {i > 0 && <Trenner />}
-              <EintragAnzeige
-                patientId={patientId}
-                eintrag={e}
-                feld={ansicht === "transkripte" ? "transkript" : "inhalt"}
-              />
+              <EintragAnzeige patientId={patientId} eintrag={e} />
             </View>
           ))}
         </Karte>
@@ -122,12 +102,10 @@ function NeuerEintrag({
   patientId,
   sitzungen,
   ersterEintrag,
-  kiVerfuegbar,
 }: {
   patientId: string;
   sitzungen: Termin[];
   ersterEintrag: boolean;
-  kiVerfuegbar: boolean;
 }) {
   const trpc = useTRPC();
   const qc = useQueryClient();
@@ -140,23 +118,16 @@ function NeuerEintrag({
   const terminId =
     gewaehlterTermin ?? sitzungen.find((t) => t.beginn.getTime() <= geoeffnetUm)?.id ?? "";
   const [inhalt, setInhalt] = useState("");
-  const [transkript, setTranskript] = useState("");
   const anlegen = useMutation(
     trpc.doku.anlegen.mutationOptions({
       onSuccess: () => {
         setInhalt("");
         // Nach dem ersten Eintrag ist „Verlauf“ die Vorgabe, wie in der Web-App.
         setArt((a) => (a === "erstgespraech" ? "verlauf" : a));
-        setTranskript("");
         qc.invalidateQueries(trpc.doku.liste.queryFilter({ patientId }));
       },
     }),
   );
-
-  function entwurfUebernehmen(e: Entwurf) {
-    setInhalt((alt) => anhaengen(alt, e.entwurf));
-    if (e.transkript) setTranskript((alt) => anhaengen(alt, e.transkript));
-  }
 
   return (
     <Karte style={{ gap: Spacing.two }}>
@@ -185,7 +156,6 @@ function NeuerEintrag({
           />
         </>
       )}
-      {kiVerfuegbar && <Diktat patientId={patientId} art={art} fertig={entwurfUebernehmen} />}
       <Eingabe
         accessibilityLabel="Eintrag"
         placeholder="Verlauf, Interventionen, Vereinbarungen …"
@@ -194,20 +164,6 @@ function NeuerEintrag({
         onChangeText={setInhalt}
         style={{ minHeight: inhalt.length > 200 ? 220 : 110, textAlignVertical: "top" }}
       />
-      {transkript !== "" && (
-        <>
-          <ThemedText type="small" themeColor="textSecondary">
-            Transkript (wörtlich, wird mitgespeichert)
-          </ThemedText>
-          <Eingabe
-            accessibilityLabel="Transkript"
-            multiline
-            value={transkript}
-            onChangeText={setTranskript}
-            style={{ minHeight: 160, textAlignVertical: "top" }}
-          />
-        </>
-      )}
       {anlegen.error && <Fehler text={fehlerText(anlegen.error)} />}
       <Knopf
         text="Eintrag speichern"
@@ -218,7 +174,6 @@ function NeuerEintrag({
             art,
             inhalt,
             terminId: terminId || undefined,
-            transkript: transkript.trim() || undefined,
           })
         }
       />
@@ -226,18 +181,10 @@ function NeuerEintrag({
   );
 }
 
-function EintragAnzeige({
-  patientId,
-  eintrag: e,
-  feld,
-}: {
-  patientId: string;
-  eintrag: Eintrag;
-  feld: "inhalt" | "transkript";
-}) {
+function EintragAnzeige({ patientId, eintrag: e }: { patientId: string; eintrag: Eintrag }) {
   const trpc = useTRPC();
   const qc = useQueryClient();
-  const text = (feld === "transkript" ? e.transkript : e.inhalt) ?? "";
+  const text = e.inhalt;
   const [entwurf, setEntwurf] = useState<string | null>(null);
   const neuLaden = () => qc.invalidateQueries(trpc.doku.liste.queryFilter({ patientId }));
   const bearbeiten = useMutation(trpc.doku.bearbeiten.mutationOptions({ onSuccess: neuLaden }));
@@ -266,9 +213,7 @@ function EintragAnzeige({
         </ThemedText>
       ) : (
         <Eingabe
-          accessibilityLabel={
-            feld === "transkript" ? "Transkript bearbeiten" : "Eintrag bearbeiten"
-          }
+          accessibilityLabel="Eintrag bearbeiten"
           multiline
           autoFocus
           value={entwurf}
@@ -306,10 +251,10 @@ function EintragAnzeige({
           <>
             <Knopf
               text="Speichern"
-              deaktiviert={bearbeiten.isPending || (feld === "inhalt" && !entwurf.trim())}
+              deaktiviert={bearbeiten.isPending || !entwurf.trim()}
               onPress={() =>
                 bearbeiten.mutate(
-                  { id: e.id, [feld]: entwurf },
+                  { id: e.id, inhalt: entwurf },
                   { onSuccess: () => setEntwurf(null) },
                 )
               }

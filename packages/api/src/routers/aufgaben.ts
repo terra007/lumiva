@@ -109,20 +109,6 @@ export const aufgabenRouter = router({
     await aufgabenSpeichern(ctx, [input], { mitPatient: !!input.patientId });
   }),
 
-  /** Mehrere auf einmal, z. B. die geprüften Vorschläge aus einem Diktat (ki.aufgaben). */
-  anlegenMehrere: inPraxis
-    .input(
-      z.object({
-        aufgaben: z
-          .array(neueAufgabe.omit({ patientId: true }))
-          .min(1)
-          .max(20),
-      }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      return { anzahl: await aufgabenSpeichern(ctx, input.aufgaben, { diktat: true }) };
-    }),
-
   erledigen: inPraxis
     .input(z.object({ id: z.uuid(), erledigt: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
