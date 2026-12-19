@@ -69,6 +69,11 @@ export function Formular({
           {ergebnis.fehler}
         </p>
       )}
+      {ergebnis?.ok && ergebnis.hinweis && (
+        <p role="status" className="text-muted text-sm">
+          {ergebnis.hinweis}
+        </p>
+      )}
       {ergebnis?.warnung && (
         <div role="alert" className="hinweis-box flex-col gap-2">
           <span className="flex gap-2">
