@@ -204,4 +204,24 @@ test("Orte, Warnung vor Überschneidung und Tag- und Monatsansicht im Kalender",
   await expect(page.getByRole("link", { name: /10:00 Clara Moser/ })).toBeVisible();
   await page.getByRole("link", { name: "Nächster Monat" }).click();
   await expect(page.getByText("Dezember 2026", { exact: true })).toBeVisible();
+
+  // Ort mit Rechnungsadresse löschen: erst mit „Speichern“, bis dahin rückgängig.
+  await page.goto("/einstellungen");
+  await orte.getByRole("button", { name: "Ort „Wien“ löschen" }).click();
+  await expect(orte.getByText("„Wien“ wird mit „Speichern“ gelöscht.")).toBeVisible();
+  await orte.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(orte.getByLabel("Ort", { exact: true }).nth(0)).toHaveValue("Wien");
+  await orte.getByRole("button", { name: "Ort „Wien“ löschen" }).click();
+  const geloescht = page.waitForResponse((r) => r.request().method() === "POST");
+  await orte.getByRole("button", { name: "Speichern" }).click();
+  await geloescht;
+  await page.reload();
+  await expect(orte.getByLabel("Ort", { exact: true }).nth(0)).toHaveValue("Eggendorf im Thale");
+  await expect(orte.getByLabel("Straße", { exact: true }).nth(0)).toHaveValue("Hauptstraße 1");
+  await expect(orte.getByRole("button", { name: "Ort „Wien“ löschen" })).toHaveCount(0);
+  // Der Termin in Wien bleibt.
+  await page.goto("/kalender?ansicht=tag&am=2026-11-11");
+  await expect(
+    page.getByRole("link", { name: /10:30–11:20 Clara Moser .*Ort: Wien/ }),
+  ).toBeVisible();
 });

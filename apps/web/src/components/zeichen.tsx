@@ -84,6 +84,26 @@ const PFADE = {
       <circle cx="12" cy="9.7" r="2.4" />
     </>
   ),
+  /** Ort in der Stadt: Häuserzeile mit Turm. */
+  stadt: (
+    <>
+      <path d="M2.5 21h19" />
+      <path d="M4.5 21V10h5.5" />
+      <path d="M10 21V7.5l2.5-4 2.5 4V21" />
+      <path d="M15 12h4.5v9" />
+      <path d="M7.2 13.5v.01M7.2 17v.01M12.5 11v.01M12.5 14.5v.01M17.2 15v.01" />
+    </>
+  ),
+  /** Ort am Land: Haus und Kirchlein. */
+  dorf: (
+    <>
+      <path d="M2 21h20" />
+      <path d="M3.5 21v-7.5L8 9.5l4.5 4V21" />
+      <path d="M6.5 21v-3.5h3V21" />
+      <path d="M12.5 21V11l3.5-3.5 3.5 3.5v10" />
+      <path d="M16 7.5V3M14.5 4.5h3M16 14.5v.01" />
+    </>
+  ),
   uhr: (
     <>
       <circle cx="12" cy="12" r="9" />
