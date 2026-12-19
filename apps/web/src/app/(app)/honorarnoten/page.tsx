@@ -1,4 +1,3 @@
-import { wienDatum } from "@lumiva/domain";
 import Link from "next/link";
 import { AktionsKnopf } from "@/components/formular";
 import { SitzungenAbrechnen } from "@/components/honorarnote-ausstellen";
@@ -7,7 +6,7 @@ import { NotenStatus } from "@/components/noten-status";
 import { Seitenkopf } from "@/components/seitenkopf";
 import { Zeichen } from "@/components/zeichen";
 import { euro, formatDatum } from "@/lib/format";
-import { honorarnoteBezahlt, honorarnoteStornieren } from "@/server/aktionen";
+import { honorarnoteStornieren } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
 
 const FILTER = {
@@ -40,7 +39,6 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
   ]);
   // Die PDF enthält die Diagnose; die Assistenz sieht keine Akteninhalte (§ 45 PThG 2024).
   const therapeutisch = ich.praxis?.rolle !== "assistenz";
-  const heute = wienDatum(new Date());
   const offen = noten.filter(PASST.offen);
   const sichtbar = noten.filter(PASST[filter]);
   const sitzungenOffen = abrechenbar.reduce((s, p) => s + p.sitzungen.length, 0);
@@ -200,20 +198,6 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
                         {!n.storniertAm && !n.bezahltAm && zahlung.kasse && n.offenCent > 0 && (
                           <Kassieren ziel={{ honorarnoteId: n.id }} betragCent={n.offenCent} />
                         )}
-                        {!n.storniertAm &&
-                          (n.bezahltAm ? (
-                            <AktionsKnopf
-                              aktion={honorarnoteBezahlt}
-                              felder={{ id: n.id, am: "" }}
-                              text="Doch offen"
-                            />
-                          ) : (
-                            <AktionsKnopf
-                              aktion={honorarnoteBezahlt}
-                              felder={{ id: n.id, am: heute }}
-                              text="Bezahlt"
-                            />
-                          ))}
                         {therapeutisch && !n.storniertAm && (
                           <AktionsKnopf
                             aktion={honorarnoteStornieren}

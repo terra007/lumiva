@@ -303,12 +303,6 @@ export async function honorarnoteAusstellen(_: Ergebnis, d: FormData): Promise<E
   );
 }
 
-export async function honorarnoteBezahlt(_: Ergebnis, d: FormData): Promise<Ergebnis> {
-  return ausfuehren(async () =>
-    (await api()).honorarnoten.bezahlt({ id: s(d, "id"), am: s(d, "am") || null }),
-  );
-}
-
 export async function honorarnoteStornieren(_: Ergebnis, d: FormData): Promise<Ergebnis> {
   return ausfuehren(async () => (await api()).honorarnoten.stornieren({ id: s(d, "id") }));
 }

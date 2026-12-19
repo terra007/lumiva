@@ -1,5 +1,6 @@
 import { type Datenbank, datenbankVerbinden, schema } from "@lumiva/db";
 import { neuerSchluessel } from "@lumiva/db/crypto";
+import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createCaller } from "./index";
 import { kennzahlenBerechnen } from "./routers/kennzahlen";
@@ -71,7 +72,11 @@ describe("Kennzahlen", () => {
       diagnoseIcd10: ["F32.1"],
     });
     const note = await api.honorarnoten.ausstellen({ patientId, terminIds: [okt?.id ?? ""] });
-    await api.honorarnoten.bezahlt({ id: note.id, am: "2026-11-10" });
+    // Bezahlt wird eine Note nur über die Kasse; hier direkt vermerkt.
+    await db
+      .update(schema.honorarnoten)
+      .set({ bezahltAm: "2026-11-10" })
+      .where(eq(schema.honorarnoten.id, note.id));
 
     await api.abwesenheiten.anlegen({ von: "2026-11-28", bis: "2026-12-03", art: "urlaub" });
 
