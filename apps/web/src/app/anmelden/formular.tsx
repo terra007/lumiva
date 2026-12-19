@@ -1,13 +1,47 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FehlerHinweis } from "@/components/fehler-hinweis";
+import { Zeichen, type ZeichenName } from "@/components/zeichen";
 import { authClient } from "@/lib/auth-client";
 import { authFehler } from "@/lib/auth-fehler";
 import { faceIdMerken, useFaceIdEingerichtet } from "@/lib/face-id-merker";
 
 type Modus = "anmelden" | "registrieren" | "code" | "wiederherstellung";
+
+/** Eingabefeld mit Symbol vorne; beim Passwort hinten ein Auge zum Anzeigen. */
+function Eingabe({
+  symbol,
+  passwort = false,
+  ...rest
+}: { symbol: ZeichenName; passwort?: boolean } & React.InputHTMLAttributes<HTMLInputElement>) {
+  const [sichtbar, setSichtbar] = useState(false);
+  return (
+    <span className="relative flex items-center">
+      <Zeichen
+        name={symbol}
+        className="pointer-events-none absolute left-3.5 size-[1.1rem] text-muted"
+      />
+      <input
+        {...rest}
+        type={passwort ? (sichtbar ? "text" : "password") : rest.type}
+        className={`eingabe h-12 rounded-xl pl-11 ${passwort ? "pr-12" : ""}`}
+      />
+      {passwort && (
+        <button
+          type="button"
+          onClick={() => setSichtbar((v) => !v)}
+          aria-label={sichtbar ? "Zeichen verbergen" : "Zeichen anzeigen"}
+          aria-pressed={sichtbar}
+          className="absolute right-1.5 flex size-9 items-center justify-center rounded-lg text-muted transition hover:text-foreground"
+        >
+          <Zeichen name={sichtbar ? "augeZu" : "auge"} className="size-[1.1rem]" />
+        </button>
+      )}
+    </span>
+  );
+}
 
 export function AnmeldeFormular({
   passwortVergessen,
@@ -22,12 +56,32 @@ export function AnmeldeFormular({
   const [fehler, setFehler] = useState<string | null>(null);
   const [laeuft, setLaeuft] = useState(false);
   const faceId = useFaceIdEingerichtet();
+  const weiterRef = useRef<() => void>(() => {});
+
+  // Face ID ohne Rückfrage-Fenster: Der Browser bietet vorhandene Passkeys beim E-Mail-Feld an
+  // (am iPhone über der Tastatur). Ohne Passkey auf dem Gerät erscheint nichts. So geht Face ID
+  // auch dort, wo sich das Gerät nicht gemerkt hat, dass es eingerichtet ist (z. B. Home-Bildschirm).
+  useEffect(() => {
+    let aktiv = true;
+    (async () => {
+      const pk = typeof window === "undefined" ? undefined : window.PublicKeyCredential;
+      if (!(await pk?.isConditionalMediationAvailable?.().catch(() => false))) return;
+      const antwort = await authClient.signIn.passkey({ autoFill: true });
+      if (!aktiv || antwort.error) return;
+      faceIdMerken(true);
+      weiterRef.current();
+    })();
+    return () => {
+      aktiv = false;
+    };
+  }, []);
 
   function weiter() {
     // Die Seiten leiten selbst weiter: zum Einrichten der Zwei-Faktor-Anmeldung oder der Praxis.
     router.replace("/");
     router.refresh();
   }
+  weiterRef.current = weiter;
 
   async function absenden(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -93,7 +147,7 @@ export function AnmeldeFormular({
 
   const zweiterFaktor = modus === "code" || modus === "wiederherstellung";
   return (
-    <div className="karte flex flex-col gap-5">
+    <div className="karte flex flex-col gap-5 rounded-3xl p-6 shadow-hoch sm:p-7">
       {zweiterFaktor ? (
         <div className="flex flex-col gap-1">
           <h2 className="karten-titel">Zwei-Faktor-Anmeldung</h2>
@@ -123,7 +177,13 @@ export function AnmeldeFormular({
       ) : null}
       {modus === "anmelden" && faceId && (
         <>
-          <button type="button" className="knopf" disabled={laeuft} onClick={mitPasskey}>
+          <button
+            type="button"
+            className="knopf h-12 rounded-xl text-base"
+            disabled={laeuft}
+            onClick={mitPasskey}
+          >
+            <Zeichen name="gesicht" className="size-5" />
             Mit Face ID anmelden
           </button>
           <p className="flex items-center gap-3 text-muted text-xs before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
@@ -140,7 +200,7 @@ export function AnmeldeFormular({
               required
               autoComplete="one-time-code"
               inputMode={modus === "code" ? "numeric" : "text"}
-              className="eingabe tabular-nums tracking-widest"
+              className="eingabe h-12 rounded-xl text-center text-lg tabular-nums tracking-[0.3em]"
             />
           </label>
         ) : (
@@ -151,36 +211,45 @@ export function AnmeldeFormular({
                 <input
                   name="name"
                   required
-                  className="eingabe"
+                  className="eingabe h-12 rounded-xl"
                   placeholder="Mag. Maria Muster"
                   autoComplete="name"
                 />
               </label>
             )}
-            <label className="etikett">
-              E-Mail
-              <input name="email" type="email" required className="eingabe" autoComplete="email" />
-            </label>
-            <label className="etikett">
-              Passwort
-              <input
+            <div className="etikett">
+              <label htmlFor="email">E-Mail</label>
+              <Eingabe
+                id="email"
+                symbol="brief"
+                name="email"
+                type="email"
+                required
+                autoComplete="email webauthn"
+                placeholder="name@praxis.at"
+              />
+            </div>
+            <div className="etikett">
+              <label htmlFor="passwort">Passwort</label>
+              <Eingabe
+                id="passwort"
+                symbol="schloss"
+                passwort
                 name="passwort"
-                type="password"
                 required
                 minLength={modus === "registrieren" ? 10 : undefined}
-                className="eingabe"
                 autoComplete={modus === "anmelden" ? "current-password" : "new-password"}
               />
               {modus === "registrieren" && (
                 <span className="font-normal text-muted text-xs">Mindestens 10 Zeichen.</span>
               )}
-            </label>
+            </div>
           </>
         )}
         <FehlerHinweis text={fehler} />
         <button
           type="submit"
-          className={modus === "anmelden" && faceId ? "knopf-zweit" : "knopf"}
+          className={`h-12 rounded-xl text-base ${modus === "anmelden" && faceId ? "knopf-zweit" : "knopf"}`}
           disabled={laeuft}
         >
           {laeuft
@@ -192,16 +261,8 @@ export function AnmeldeFormular({
                 : "Anmelden"}
         </button>
       </form>
-      {modus === "anmelden" && !faceId && (
-        <p className="text-muted text-xs">
-          Face ID richtest du nach der Anmeldung ein: Einstellungen → Anmeldung und Sicherheit.{" "}
-          <button type="button" className="verweis" disabled={laeuft} onClick={mitPasskey}>
-            Schon eingerichtet?
-          </button>
-        </p>
-      )}
       {modus === "anmelden" && passwortVergessen && (
-        <Link href="/passwort-vergessen" className="verweis self-start text-sm">
+        <Link href="/passwort-vergessen" className="verweis self-center text-muted text-sm">
           Passwort vergessen?
         </Link>
       )}
