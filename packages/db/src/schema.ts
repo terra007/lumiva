@@ -97,6 +97,8 @@ export const mitgliedschaften = pgTable(
     berufsbezeichnung: text(),
     /** Methode laut Psychotherapeutenliste, z. B. "Systemische Familientherapie"; steht auf der Honorarnote. */
     behandlungsmethode: text(),
+    /** Name auf Stempel und Honorarnote mit Titel, z. B. "Mag. Laudina Pongrácz"; leer: Kontoname. */
+    stempelName: text(),
     /** Zeilen des Stempels zwischen Name und Anschrift, z. B. "Praxis für\nPsychotherapie\nHypnose". */
     stempel: text(),
     /** Aktuelle Unterschrift für Honorarnoten; ausgestellte Noten verweisen auf ihre eigene. */
@@ -163,6 +165,8 @@ export const sitzungsarten = pgTable(
     dauerMinuten: integer().notNull(),
     honorarCent: integer().notNull(),
     aktiv: boolean().notNull().default(true),
+    /** Gelöscht, aber von Terminen verwendet: bleibt für deren Namen, erscheint sonst nirgends. */
+    geloeschtAm: timestamp({ withTimezone: true }),
   },
   (t) => [unique().on(t.praxisId, t.id)],
 );

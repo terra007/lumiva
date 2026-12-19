@@ -23,6 +23,7 @@ export async function therapeutAngaben(
       berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung,
       behandlungsmethode: schema.mitgliedschaften.behandlungsmethode,
       stempel: schema.mitgliedschaften.stempel,
+      stempelName: schema.mitgliedschaften.stempelName,
       unterschriftId: schema.mitgliedschaften.unterschriftId,
     })
     .from(schema.user)
@@ -35,7 +36,8 @@ export async function therapeutAngaben(
     )
     .where(eq(schema.user.id, therapeutId));
   return {
-    name: t?.name ?? "",
+    // Mit Titel, wie auf dem Stempel; sonst der Name des Kontos.
+    name: t?.stempelName || t?.name || "",
     berufsbezeichnung: t?.berufsbezeichnung ?? null,
     behandlungsmethode: t?.behandlungsmethode ?? null,
     stempel: t?.stempel ?? null,

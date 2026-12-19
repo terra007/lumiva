@@ -12,7 +12,7 @@ import {
   type Zeitraum,
 } from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, gt, gte, inArray, lt, ne, notExists } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, notExists } from "drizzle-orm";
 import { z } from "zod";
 import { patientenFilter, patientLaden } from "../sichtbarkeit";
 import { inPraxis, router } from "../trpc";
@@ -237,6 +237,7 @@ export const termineRouter = router({
             and(
               eq(schema.sitzungsarten.id, input.sitzungsartId),
               eq(schema.sitzungsarten.praxisId, ctx.praxis.id),
+              isNull(schema.sitzungsarten.geloeschtAm),
             ),
           ),
         ortPruefen(ctx, input.ort),

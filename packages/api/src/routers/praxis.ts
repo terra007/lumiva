@@ -1,7 +1,7 @@
 import { type Datenbank, schema } from "@lumiva/db";
 import { datenschluesselVerpacken, neuerSchluessel } from "@lumiva/db/crypto";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
 import { angemeldet, inhaberIn, inPraxis, oeffentlich, router, therapeutisch } from "../trpc";
@@ -38,6 +38,7 @@ const praxisEingabe = praxisDaten.extend({
   berufsbezeichnung: z.string().trim().max(120).optional(),
   behandlungsmethode: z.string().trim().max(120).optional(),
   /** Stempelzeilen zwischen Name und Anschrift, höchstens fünf. */
+  stempelName: z.string().trim().max(120).optional(),
   stempel: z
     .string()
     .trim()
@@ -116,6 +117,7 @@ export const praxisRouter = router({
         berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung,
         behandlungsmethode: schema.mitgliedschaften.behandlungsmethode,
         stempel: schema.mitgliedschaften.stempel,
+        stempelName: schema.mitgliedschaften.stempelName,
         unterschriftId: schema.mitgliedschaften.unterschriftId,
       })
       .from(schema.mitgliedschaften)
@@ -150,7 +152,8 @@ export const praxisRouter = router({
       berufsbezeichnung: mitglied?.berufsbezeichnung ?? "",
       behandlungsmethode: mitglied?.behandlungsmethode ?? "",
       stempel: mitglied?.stempel ?? "",
-      benutzerName: ctx.benutzer.name,
+      stempelName: mitglied?.stempelName ?? "",
+      kontoName: ctx.benutzer.name,
       unterschrift: unterschrift ? `data:image/png;base64,${unterschrift.png}` : null,
       rolle: ctx.praxis.rolle,
     };
@@ -175,6 +178,7 @@ export const praxisRouter = router({
         berufsbezeichnung: input.berufsbezeichnung || null,
         behandlungsmethode: input.behandlungsmethode || null,
         stempel: input.stempel?.replace(/\r/g, "") || null,
+        stempelName: input.stempelName || null,
       })
       .where(
         and(
@@ -286,9 +290,43 @@ export const praxisRouter = router({
     ctx.db
       .select()
       .from(schema.sitzungsarten)
-      .where(eq(schema.sitzungsarten.praxisId, ctx.praxis.id))
+      .where(
+        and(
+          eq(schema.sitzungsarten.praxisId, ctx.praxis.id),
+          isNull(schema.sitzungsarten.geloeschtAm),
+        ),
+      )
       .orderBy(asc(schema.sitzungsarten.name)),
   ),
+
+  /**
+   * Sitzungsart löschen. Nie verwendet: ganz weg. Sonst bleibt sie für die Namen bestehender
+   * Termine und Honorarnoten, erscheint aber nirgends mehr zur Auswahl.
+   */
+  sitzungsartLoeschen: inhaberIn
+    .input(z.object({ id: z.uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      const art = and(
+        eq(schema.sitzungsarten.id, input.id),
+        eq(schema.sitzungsarten.praxisId, ctx.praxis.id),
+      );
+      const [verwendet] = await ctx.db
+        .select({ id: schema.termine.id })
+        .from(schema.termine)
+        .where(
+          and(
+            eq(schema.termine.praxisId, ctx.praxis.id),
+            eq(schema.termine.sitzungsartId, input.id),
+          ),
+        )
+        .limit(1);
+      if (verwendet)
+        await ctx.db
+          .update(schema.sitzungsarten)
+          .set({ aktiv: false, geloeschtAm: new Date() })
+          .where(art);
+      else await ctx.db.delete(schema.sitzungsarten).where(art);
+    }),
 
   sitzungsartSpeichern: inhaberIn
     .input(

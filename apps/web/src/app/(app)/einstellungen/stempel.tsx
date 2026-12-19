@@ -67,12 +67,58 @@ async function freistellen(datei: File): Promise<string> {
   for (let y = 0; y < h; y += 4) rand.push(hell(y * b * 4), hell((y * b + b - 1) * 4));
   rand.sort((a, z) => a - z);
   const papier = rand[Math.floor(rand.length / 2)] ?? 255;
+  // Blaue Tinte: wie viel blauer als rot und grün. Grauer Stempeldruck hat fast null.
+  const blau = (i: number) => (p[i + 2] ?? 0) - ((p[i] ?? 0) + (p[i + 1] ?? 0)) / 2;
+  let blauePunkte = 0;
+  let kraeftig = 0;
+  const tinte = [0, 0, 0];
+  for (let i = 0; i < p.length; i += 16) {
+    const wert = blau(i);
+    if (wert > 40) blauePunkte++;
+    // Farbe der Tinte aus den kräftigsten Punkten, nicht aus den mit dem Druck gemischten.
+    if (wert > 55) {
+      kraeftig++;
+      for (const k of [0, 1, 2]) tinte[k] = (tinte[k] ?? 0) + (p[i + k] ?? 0);
+    }
+  }
+  // Ist blaue Tinte zu sehen (etwa Unterschrift über dem Stempel), bleibt nur sie übrig.
+  const nurBlau = blauePunkte > p.length / 16 / 4000;
+  // Fotos speichern Farbe gröber als Helligkeit: Die Form der Striche kommt aus der Helligkeit,
+  // die (weichgezeichnete) Bläue entscheidet nur, welche Striche zur Unterschrift gehören.
+  const blauFlaeche = new Float32Array(b * h);
+  if (nurBlau) {
+    const r = 2;
+    const zeile = new Float32Array(b * h);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < b; x++) {
+        let summe = 0;
+        for (let d = -r; d <= r; d++)
+          summe += blau((y * b + Math.min(b - 1, Math.max(0, x + d))) * 4);
+        zeile[y * b + x] = summe / (2 * r + 1);
+      }
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < b; x++) {
+        let summe = 0;
+        for (let d = -r; d <= r; d++)
+          summe += zeile[Math.min(h - 1, Math.max(0, y + d)) * b + x] ?? 0;
+        blauFlaeche[y * b + x] = summe / (2 * r + 1);
+      }
+  }
   let [x0, y0, x1, y1] = [b, h, -1, -1];
   for (let y = 0; y < h; y++)
     for (let x = 0; x < b; x++) {
       const i = (y * b + x) * 4;
       // Deutlich dunkler als das Papier ist Tinte; weicher Übergang gegen gezackte Ränder.
-      const deckung = Math.max(0, Math.min(1, (papier - hell(i) - 35) / 70));
+      const dunkel = (schwelle: number, breite: number) =>
+        Math.max(0, Math.min(1, (papier - hell(i) - schwelle) / breite));
+      const deckung = nurBlau
+        ? dunkel(15, 45) * Math.max(0, Math.min(1, ((blauFlaeche[y * b + x] ?? 0) - 11) / 12))
+        : dunkel(35, 70);
+      // Blaue Striche in der durchschnittlichen Farbe der Tinte, etwas dunkler: im Foto sind sie
+      // dünn und blass, über dem grauen Druck gemischt.
+      if (nurBlau && deckung > 0)
+        for (const k of [0, 1, 2])
+          p[i + k] = Math.round(((tinte[k] ?? 0) / Math.max(1, kraeftig)) * 0.85);
       p[i + 3] = Math.round(deckung * 255);
       if (deckung > 0.3) {
         x0 = Math.min(x0, x);
@@ -132,7 +178,8 @@ export function UnterschriftHochladen({ vorhanden }: { vorhanden: boolean }) {
           }}
         />
         <span className="font-normal text-muted text-xs">
-          Auf weißem Papier unterschreiben und fotografieren. Der Hintergrund wird durchsichtig.
+          Auf weißem Papier unterschreiben und fotografieren, oder ein Foto des Stempels mit blauer
+          Unterschrift wählen: Dann bleibt nur die blaue Unterschrift, der Rest wird durchsichtig.
         </span>
       </label>
       {neu && (

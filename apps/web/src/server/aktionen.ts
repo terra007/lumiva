@@ -115,6 +115,7 @@ export async function praxisSpeichern(_: Ergebnis, d: FormData): Promise<Ergebni
       berufsbezeichnung: optional(d, "berufsbezeichnung"),
       behandlungsmethode: optional(d, "behandlungsmethode"),
       stempel: s(d, "stempel"),
+      stempelName: s(d, "stempelName"),
     }),
   );
 }
@@ -155,6 +156,10 @@ export async function sitzungsartSpeichern(_: Ergebnis, d: FormData): Promise<Er
       aktiv: d.get("aktiv") !== "nein",
     }),
   );
+}
+
+export async function sitzungsartLoeschen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
+  return ausfuehren(async () => (await api()).praxis.sitzungsartLoeschen({ id: s(d, "id") }));
 }
 
 // Patienten
