@@ -1,7 +1,9 @@
 import { schema } from "@lumiva/db";
 import {
+  formatHonorarnoteNummer,
   kassierbar,
   tageAddieren,
+  terminBetragCent,
   ueberschneidungen,
   wienDatum,
   wienZeit,
@@ -9,12 +11,18 @@ import {
   type Zeitraum,
 } from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, gt, gte, lt, ne, notExists } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, lt, ne, notExists } from "drizzle-orm";
 import { z } from "zod";
 import { patientenFilter, patientLaden } from "../sichtbarkeit";
 import { inPraxis, router } from "../trpc";
 import { patientName, praxisOrte, protokollieren } from "../werkzeuge";
-import { bezahlteSitzungen, geparkteZahlungen, KARTE_OFFEN, termineAufNote } from "../zahlungen";
+import {
+  bezahlteSitzungen,
+  geparkteZahlungen,
+  KARTE_OFFEN,
+  offenJeNote,
+  termineAufNote,
+} from "../zahlungen";
 
 const MINUTE = 60_000;
 
@@ -51,6 +59,41 @@ export async function termineImZeitraum(
     geparkteZahlungen(ctx.db, ctx.praxis.id, { terminIds: ids }),
   ]);
   const geparktJeTermin = new Map(geparkt.map((z) => [z.terminId, z.id]));
+  // Honorarnoten der Termine: Nummer zum Anzeigen, offener Rest zum Kassieren über die Note.
+  const notenIds = [...new Set(aufNote.values())];
+  const noten =
+    notenIds.length === 0
+      ? []
+      : await ctx.db
+          .select({
+            id: schema.honorarnoten.id,
+            jahr: schema.honorarnoten.jahr,
+            laufendeNummer: schema.honorarnoten.laufendeNummer,
+            summeCent: schema.honorarnoten.summeCent,
+            bezahltAm: schema.honorarnoten.bezahltAm,
+          })
+          .from(schema.honorarnoten)
+          .where(
+            and(
+              eq(schema.honorarnoten.praxisId, ctx.praxis.id),
+              inArray(schema.honorarnoten.id, notenIds),
+            ),
+          );
+  const offenJe = await offenJeNote(
+    ctx.db,
+    ctx.praxis.id,
+    noten.filter((n) => !n.bezahltAm),
+  );
+  const notenJeId = new Map(
+    noten.map((n) => [
+      n.id,
+      {
+        id: n.id,
+        nummer: formatHonorarnoteNummer(n.jahr, n.laufendeNummer),
+        offenCent: offenJe.get(n.id) ?? 0,
+      },
+    ]),
+  );
   const jetzt = new Date();
   return zeilen.map(({ termin, vornameEnc, nachnameEnc, sitzungsart }) => {
     const bezahltAm = bezahlt.get(termin.id)?.am ?? null;
@@ -65,6 +108,13 @@ export async function termineImZeitraum(
       ),
       /** Zahlung, deren Beleg für Tap to Pay in helloCash geparkt ist und noch offen. */
       geparkt: geparktJeTermin.get(termin.id) ?? null,
+      /** Honorarnote, auf der der Termin steht (nicht storniert). */
+      honorarnote: notenJeId.get(aufNote.get(termin.id) ?? "") ?? null,
+      /** Für diesen Termin lässt sich jetzt eine Honorarnote ausstellen (eine je Sitzung). */
+      abrechenbar:
+        (termin.status === "erledigt" || termin.status === "nicht_erschienen") &&
+        terminBetragCent(termin) > 0 &&
+        !aufNote.has(termin.id),
       sitzungsart: sitzungsart ?? "Sitzung",
       patientName: patientName(ctx.praxis, termin.patientId, vornameEnc, nachnameEnc),
     };

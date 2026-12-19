@@ -124,15 +124,18 @@ export async function bezahlteSitzungen(
   return new Map(zeilen.map((z) => [z.terminId ?? "", teilzahlung(z)]));
 }
 
-/** Termine, die auf einer gültigen (nicht stornierten) Honorarnote stehen. */
+/** Termine, die auf einer gültigen (nicht stornierten) Honorarnote stehen: Termin → Note. */
 export async function termineAufNote(
   db: Datenbank,
   praxisId: string,
   terminIds: string[],
-): Promise<Set<string>> {
-  if (terminIds.length === 0) return new Set();
+): Promise<Map<string, string>> {
+  if (terminIds.length === 0) return new Map();
   const zeilen = await db
-    .select({ terminId: schema.honorarnotePositionen.terminId })
+    .select({
+      terminId: schema.honorarnotePositionen.terminId,
+      honorarnoteId: schema.honorarnotePositionen.honorarnoteId,
+    })
     .from(schema.honorarnotePositionen)
     .innerJoin(
       schema.honorarnoten,
@@ -145,7 +148,7 @@ export async function termineAufNote(
         isNull(schema.honorarnoten.storniertAm),
       ),
     );
-  return new Set(zeilen.map((z) => z.terminId));
+  return new Map(zeilen.map((z) => [z.terminId, z.honorarnoteId]));
 }
 
 /**

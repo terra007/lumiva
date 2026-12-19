@@ -9,6 +9,7 @@ import { centAus, datumMitTag, euro, fehlerText, formatDatum, STATUS, uhrzeit } 
 import { type Termin, termineNeuLaden } from "@/lib/termine";
 import { useTRPC } from "@/lib/trpc";
 import { DatumWahl, UhrzeitFeld } from "./datum-zeit";
+import { TerminHonorarnote } from "./honorarnote";
 import { KassierenKnopf } from "./kassieren";
 import { ThemedText } from "./themed-text";
 import { Abzeichen, Blatt, Eingabe, Etikett, Fehler, Knopf, Trenner } from "./ui";
@@ -99,6 +100,7 @@ function Inhalt({ termin: t, schliessen }: { termin: Termin; schliessen: () => v
         geparkt={t.geparkt}
         geoeffnet={gleichKassieren}
       />
+      <TerminHonorarnote termin={t} />
       {fehler && <Fehler text={fehlerText(fehler)} />}
 
       {/* Bezahlte Sitzungen bleiben, wie sie sind; sonst stimmt die Zahlung nicht mehr. */}

@@ -35,6 +35,7 @@ const STANDARD_SITZUNGSARTEN = [
 
 const praxisEingabe = praxisDaten.extend({
   berufsbezeichnung: z.string().trim().max(120).optional(),
+  behandlungsmethode: z.string().trim().max(120).optional(),
 });
 
 /**
@@ -100,7 +101,10 @@ export const praxisRouter = router({
       .from(schema.praxen)
       .where(eq(schema.praxen.id, ctx.praxis.id));
     const [mitglied] = await ctx.db
-      .select({ berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung })
+      .select({
+        berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung,
+        behandlungsmethode: schema.mitgliedschaften.behandlungsmethode,
+      })
       .from(schema.mitgliedschaften)
       .where(
         and(
@@ -120,6 +124,7 @@ export const praxisRouter = router({
       terminOrte: praxis.terminOrte,
       ortAnschriften: praxis.ortAnschriften,
       berufsbezeichnung: mitglied?.berufsbezeichnung ?? "",
+      behandlungsmethode: mitglied?.behandlungsmethode ?? "",
       rolle: ctx.praxis.rolle,
     };
   }),
@@ -139,7 +144,10 @@ export const praxisRouter = router({
       .where(eq(schema.praxen.id, ctx.praxis.id));
     await ctx.db
       .update(schema.mitgliedschaften)
-      .set({ berufsbezeichnung: input.berufsbezeichnung || null })
+      .set({
+        berufsbezeichnung: input.berufsbezeichnung || null,
+        behandlungsmethode: input.behandlungsmethode || null,
+      })
       .where(
         and(
           eq(schema.mitgliedschaften.praxisId, ctx.praxis.id),

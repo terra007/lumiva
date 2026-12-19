@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { DokuText } from "@/components/doku-text";
 import { AktionsKnopf, Formular } from "@/components/formular";
+import { SitzungenAbrechnen, TerminHonorarnote } from "@/components/honorarnote-ausstellen";
 import { Icd10Auswahl } from "@/components/icd10-auswahl";
 import { Kassieren, KassierenKnopf } from "@/components/kassieren";
 import { BezahltAbzeichen, NotenStatus } from "@/components/noten-status";
-import { RechnungsortWahl } from "@/components/rechnungsort-wahl";
 import { Seitenkopf } from "@/components/seitenkopf";
 import { ZuschussAntrag } from "@/components/zuschuss-antrag";
 import {
@@ -22,7 +22,6 @@ import {
   dokuAnlegen,
   dokuLoeschen,
   dokuWiederherstellen,
-  honorarnoteAusstellen,
   patientStatus,
 } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
@@ -130,7 +129,6 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
               <h2 className="karten-titel">Dokumentation</h2>
               <Formular aktion={dokuAnlegen} knopf="Eintrag speichern" zuruecksetzen>
                 <input type="hidden" name="patientId" value={p.id} />
-                <RechnungsortWahl praxis={praxis} orte={praxis.ortAnschriften} />
                 <div className="grid gap-3 sm:grid-cols-3">
                   <label className="etikett">
                     Art
@@ -263,8 +261,18 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
                 Termin vereinbaren
               </Link>
             </div>
-            <TerminListe titel="Kommend" termine={kommend} kasse={zahlung.kasse} />
-            <TerminListe titel="Vergangen" termine={vergangen} kasse={zahlung.kasse} />
+            <TerminListe
+              titel="Kommend"
+              termine={kommend}
+              kasse={zahlung.kasse}
+              darfAusstellen={darfAkte}
+            />
+            <TerminListe
+              titel="Vergangen"
+              termine={vergangen}
+              kasse={zahlung.kasse}
+              darfAusstellen={darfAkte}
+            />
           </section>
         </div>
 
@@ -274,36 +282,21 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
             {offen.length === 0 ? (
               <p className="text-muted text-sm">Keine offenen Sitzungen zum Abrechnen.</p>
             ) : (
-              <Formular aktion={honorarnoteAusstellen} knopf="Honorarnote ausstellen">
-                <input type="hidden" name="patientId" value={p.id} />
-                <ul className="flex flex-col gap-2 text-sm">
-                  {offen.map((t) => (
-                    <li key={t.id} className="flex items-center gap-3">
-                      <label className="flex flex-1 items-center gap-3">
-                        <input
-                          type="checkbox"
-                          name="terminIds"
-                          value={t.id}
-                          defaultChecked
-                          className="size-4 accent-akzent"
-                        />
-                        <span className="tabular-nums">{formatDatum(datumIso(t.beginn))}</span>
-                        <span className="flex-1 text-muted">{t.bezeichnung}</span>
-                        {t.bezahltAm && <BezahltAbzeichen />}
-                        <span className="tabular-nums">{euro(t.honorarCent)}</span>
-                      </label>
-                      {/* Jede Sitzung einzeln kassieren; die Note rechnet es später an. */}
-                      {zahlung.kasse && !t.bezahltAm && (
-                        <Kassieren ziel={{ terminId: t.id }} betragCent={t.honorarCent} />
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </Formular>
+              <SitzungenAbrechnen
+                patientId={p.id}
+                sitzungen={offen}
+                praxis={praxis}
+                darfAusstellen={darfAkte}
+                // Jede Sitzung einzeln kassieren; die Note rechnet es an.
+                zusatz={(t) =>
+                  zahlung.kasse &&
+                  !t.bezahltAm && <Kassieren ziel={{ terminId: t.id }} betragCent={t.honorarCent} />
+                }
+              />
             )}
             <p className="text-muted text-xs">
-              Am besten nach jeder Sitzung kassieren. Kassierte Sitzungen stehen als bezahlt auf der
-              Honorarnote.
+              Nach jeder Sitzung kassieren und eine Honorarnote ausstellen. Kassierte Sitzungen
+              stehen als bezahlt auf der Note.
             </p>
             {noten.length > 0 && (
               <ul className="flex flex-col divide-y divide-line border-line border-t pt-2 text-sm">
@@ -367,6 +360,7 @@ function TerminListe({
   titel,
   termine,
   kasse,
+  darfAusstellen,
 }: {
   titel: string;
   termine: {
@@ -377,9 +371,13 @@ function TerminListe({
     bezahltAm: string | null;
     kassieren: { betragCent: number; abschliessen: boolean } | null;
     geparkt: string | null;
+    patientId: string;
+    abrechenbar: boolean;
+    honorarnote: { id: string; nummer: string; offenCent: number } | null;
   }[];
   /** Registrierkasse eingerichtet: Sitzungen gleich danach kassieren. */
   kasse: boolean;
+  darfAusstellen: boolean;
 }) {
   if (termine.length === 0) return null;
   return (
@@ -398,6 +396,10 @@ function TerminListe({
             {t.bezahltAm && <BezahltAbzeichen />}
             {kasse && t.kassieren && (
               <KassierenKnopf terminId={t.id} geparkt={t.geparkt} {...t.kassieren} />
+            )}
+            {/* Ausstellen geht oben unter „Honorarnote ausstellen“; hier die fertige Note. */}
+            {t.honorarnote && (
+              <TerminHonorarnote termin={t} darfAusstellen={darfAusstellen} kasse={kasse} />
             )}
             <span className={`abzeichen ${TERMIN_STATUS[t.status]?.klasse}`}>
               {TERMIN_STATUS[t.status]?.text}

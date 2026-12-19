@@ -10,6 +10,7 @@ import {
 } from "@lumiva/domain";
 import Link from "next/link";
 import { AktionsKnopf, Auswahl, Feld, Formular } from "@/components/formular";
+import { TerminHonorarnote } from "@/components/honorarnote-ausstellen";
 import { KassierenKnopf } from "@/components/kassieren";
 import { BezahltAbzeichen } from "@/components/noten-status";
 import { OrtAngabe } from "@/components/ort-angabe";
@@ -112,7 +113,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
   for (let t = von; t < bis; t = tageAddieren(t, 1)) tage.push(t);
 
   const lumiva = await praxisApi();
-  const [termine, patienten, arten, orte, zahlung, frei, kommende] = await Promise.all([
+  const [termine, patienten, arten, orte, zahlung, frei, kommende, ich] = await Promise.all([
     lumiva.termine.zeitraum({ von: wienZuDate(von, "00:00"), bis: wienZuDate(bis, "00:00") }),
     lumiva.patienten.liste(),
     lumiva.praxis.sitzungsarten(),
@@ -120,7 +121,10 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
     lumiva.zahlungen.verfuegbar(),
     lumiva.abwesenheiten.zeitraum({ von, bis: tageAddieren(bis, -1) }),
     lumiva.abwesenheiten.zeitraum({ von: heute, bis: tageAddieren(heute, 365) }),
+    lumiva.praxis.ich(),
   ]);
+  // Honorarnoten enthalten die Diagnose: ausstellen und öffnen nur therapeutisch (§ 45 PThG 2024).
+  const darfAusstellen = ich.praxis?.rolle !== "assistenz";
   const gewaehlt =
     typeof q.termin === "string" ? termine.find((t) => t.id === q.termin) : undefined;
   const vorPatient = typeof q.patient === "string" ? q.patient : undefined;
@@ -517,6 +521,11 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                   {...gewaehlt.kassieren}
                 />
               )}
+              <TerminHonorarnote
+                termin={gewaehlt}
+                darfAusstellen={darfAusstellen}
+                kasse={zahlung.kasse}
+              />
               {/* Bezahlte Sitzungen bleiben, wie sie sind; sonst stimmt die Zahlung nicht mehr. */}
               {!gewaehlt.bezahltAm && (
                 <div className="flex flex-col gap-2 border-line border-t pt-3">

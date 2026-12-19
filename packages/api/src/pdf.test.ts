@@ -8,7 +8,7 @@ describe("Honorarnote als PDF", () => {
     expect(druckbar("王")).toBe("?");
   });
 
-  it("bricht lange Notizen auf weitere Seiten um", async () => {
+  it("listet viele Behandlungstage auf einem Beiblatt", async () => {
     const sitzungen = Array.from({ length: 60 }, () => ({
       datum: "2026-10-05",
       dauerMinuten: 50,
@@ -26,7 +26,11 @@ describe("Honorarnote als PDF", () => {
           email: null,
           iban: null,
         },
-        therapeut: { name: "Mag. Dragana Đorđević", berufsbezeichnung: null },
+        therapeut: {
+          name: "Mag. Dragana Đorđević",
+          berufsbezeichnung: null,
+          behandlungsmethode: "Verhaltenstherapie",
+        },
         patient: {
           vorname: "Łukasz",
           nachname: "Kovačević",
@@ -41,6 +45,7 @@ describe("Honorarnote als PDF", () => {
       },
       { bezahltAm: null, storniertAm: null },
     );
-    expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThan(1);
+    // 60 Tage passen nicht in die zwei Zeilen des Vordrucks: Beiblatt (2 Seiten) mit allen Sitzungen.
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(3);
   });
 });

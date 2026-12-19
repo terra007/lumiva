@@ -145,11 +145,22 @@ describe("LUMIVA-API", () => {
 
     const offen = await api.honorarnoten.offen({ patientId });
     expect(offen).toHaveLength(1);
+    // Im Kalender: erledigt und noch ohne Note → „Honorarnote ausstellen“; geplante nicht.
+    const imKalender = () =>
+      api.termine.zeitraum({ von: new Date("2026-11-01"), bis: new Date("2026-11-30") });
+    expect((await imKalender()).map((t) => [t.abrechenbar, t.honorarnote])).toEqual([
+      [true, null],
+      [false, null],
+      [false, null],
+    ]);
     const note = await api.honorarnoten.ausstellen({
       patientId,
       terminIds: offen.map((o) => o.id),
     });
     expect(note.nummer).toMatch(/^\d{4}-0001$/);
+    const [mitNote] = await imKalender();
+    expect(mitNote?.abrechenbar).toBe(false);
+    expect(mitNote?.honorarnote).toEqual({ id: note.id, nummer: note.nummer, offenCent: 9000 });
     expect(await api.honorarnoten.offen({ patientId })).toHaveLength(0);
     expect(await api.honorarnoten.abrechenbar()).toEqual([]);
 

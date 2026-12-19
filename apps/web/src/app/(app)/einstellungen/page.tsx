@@ -44,11 +44,18 @@ export default async function Einstellungen() {
           <fieldset disabled={!inhaber} className="flex flex-col gap-4">
             <Feld name="name" label="Name der Praxis" pflicht wert={e.name} />
             <AnschriftFelder pflicht wert={e} />
-            <Feld
-              name="berufsbezeichnung"
-              label="Deine Berufsbezeichnung"
-              wert={e.berufsbezeichnung}
-            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Feld
+                name="berufsbezeichnung"
+                label="Deine Berufsbezeichnung"
+                wert={e.berufsbezeichnung}
+              />
+              <Feld
+                name="behandlungsmethode"
+                label="Behandlungsmethode"
+                wert={e.behandlungsmethode}
+              />
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <Feld name="telefon" label="Telefon" typ="tel" wert={e.telefon} />
               <Feld name="email" label="E-Mail" typ="email" wert={e.email} />
