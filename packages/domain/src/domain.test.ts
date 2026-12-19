@@ -1,20 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
-  fehlendeKostenzuschussAngaben,
   formatEuro,
   formatHonorarnoteNummer,
   ICD10_FORMAT,
   ICD10_KATALOG,
   istGueltigeSvNummer,
-  kostenzuschussHinweise,
-  kostenzuschussHonorarnoteSchema,
   loeschbarAb,
-  summeCent,
+  SITZUNG_ZUSCHUSSANTRAG,
   vorname,
   wienDatum,
   wienZeit,
   wienZuDate,
   wochenBeginn,
+  zuschussAntragFaellig,
 } from "./index";
 
 describe("formatEuro", () => {
@@ -47,87 +45,20 @@ describe("istGueltigeSvNummer", () => {
   });
 });
 
-describe("kostenzuschussHinweise", () => {
+describe("zuschussAntragFaellig", () => {
   const basis = {
-    versicherungstraeger: "oegk" as const,
-    aerztlicheBestaetigungLiegtVor: false,
-    bewilligungLiegtVor: false,
+    versicherungstraeger: "oegk",
+    sitzungen: SITZUNG_ZUSCHUSSANTRAG,
+    antragGestelltAm: null,
   };
-
-  it("braucht beim Erstgespräch nichts", () => {
-    expect(kostenzuschussHinweise({ ...basis, naechsteSitzung: 1 })).toEqual([]);
+  it("erinnert ab der 6. Sitzung, bis der Antrag gestellt ist", () => {
+    expect(zuschussAntragFaellig({ ...basis, sitzungen: 5 })).toBe(false);
+    expect(zuschussAntragFaellig(basis)).toBe(true);
+    expect(zuschussAntragFaellig({ ...basis, sitzungen: 12 })).toBe(true);
+    expect(zuschussAntragFaellig({ ...basis, antragGestelltAm: "2026-12-01" })).toBe(false);
   });
-  it("verlangt vor der 2. Sitzung die ärztliche Bestätigung", () => {
-    expect(kostenzuschussHinweise({ ...basis, naechsteSitzung: 2 })).toEqual([
-      { art: "aerztliche-bestaetigung-fehlt" },
-    ]);
-  });
-  it("warnt zwei Sitzungen vor der Bewilligungspflicht", () => {
-    expect(
-      kostenzuschussHinweise({
-        ...basis,
-        aerztlicheBestaetigungLiegtVor: true,
-        naechsteSitzung: 9,
-      }),
-    ).toEqual([{ art: "bewilligung-bald-noetig", verbleibendeSitzungen: 2 }]);
-  });
-  it("verlangt ab der 11. Sitzung die Bewilligung", () => {
-    expect(
-      kostenzuschussHinweise({
-        ...basis,
-        aerztlicheBestaetigungLiegtVor: true,
-        naechsteSitzung: 11,
-      }),
-    ).toEqual([{ art: "bewilligung-fehlt" }]);
-  });
-  it("gibt Selbstzahlern keine Hinweise", () => {
-    expect(
-      kostenzuschussHinweise({ ...basis, versicherungstraeger: "privat", naechsteSitzung: 12 }),
-    ).toEqual([]);
-  });
-  it("bittet bei noch nicht hinterlegten Trägern um eigene Prüfung", () => {
-    expect(
-      kostenzuschussHinweise({ ...basis, versicherungstraeger: "svs", naechsteSitzung: 2 }),
-    ).toEqual([{ art: "regeln-selbst-pruefen" }]);
-  });
-  it("ist still, wenn alles vorliegt", () => {
-    expect(
-      kostenzuschussHinweise({
-        ...basis,
-        naechsteSitzung: 20,
-        aerztlicheBestaetigungLiegtVor: true,
-        bewilligungLiegtVor: true,
-      }),
-    ).toEqual([]);
-  });
-});
-
-describe("kostenzuschussHonorarnoteSchema", () => {
-  const note = {
-    nummer: "2026-0001",
-    ausstellungsdatum: "2026-11-07",
-    therapeut: { name: "Mag. Maria Muster", anschrift: "Musterstraße 1, 1010 Wien" },
-    patient: {
-      vorname: "Max",
-      nachname: "Beispiel",
-      geburtsdatum: "1980-01-01",
-      svNummer: "1237010180",
-    },
-    diagnoseIcd10: "F32.1",
-    sitzungen: [
-      { datum: "2026-10-31", dauerMinuten: 50, honorarCent: 9000 },
-      { datum: "2026-11-07", dauerMinuten: 50, honorarCent: 9000 },
-    ],
-  };
-
-  it("akzeptiert eine vollständige Honorarnote und summiert sie", () => {
-    const parsed = kostenzuschussHonorarnoteSchema.parse(note);
-    expect(summeCent(parsed)).toBe(18000);
-  });
-  it("lehnt eine Honorarnote ohne Diagnose ab", () => {
-    expect(kostenzuschussHonorarnoteSchema.safeParse({ ...note, diagnoseIcd10: "" }).success).toBe(
-      false,
-    );
+  it("nicht bei Selbstzahlern", () => {
+    expect(zuschussAntragFaellig({ ...basis, versicherungstraeger: "privat" })).toBe(false);
   });
 });
 
@@ -140,49 +71,6 @@ describe("loeschbarAb", () => {
   });
   it("lehnt Zeitpunkte statt Kalenderdaten ab", () => {
     expect(() => loeschbarAb("2026-03-15T00:00:00+01:00")).toThrow();
-  });
-});
-
-describe("fehlendeKostenzuschussAngaben", () => {
-  const inhalt = {
-    nummer: "2026-0001",
-    ausstellungsdatum: "2026-11-07",
-    praxis: { name: "P", anschrift: "Wien", telefon: null, email: null, iban: null },
-    therapeut: { name: "T", berufsbezeichnung: null },
-    patient: {
-      vorname: "A",
-      nachname: "B",
-      geburtsdatum: "1980-01-01",
-      svNummer: "1237010180",
-      versicherungstraeger: "oegk",
-      anschrift: null,
-    },
-    diagnoseIcd10: "F32.1",
-    sitzungen: [
-      { datum: "2026-11-01", dauerMinuten: 50, bezeichnung: "Einzel", honorarCent: 9000 },
-    ],
-    summeCent: 9000,
-  };
-  it("ist leer bei vollständigen Angaben", () => {
-    expect(fehlendeKostenzuschussAngaben(inhalt)).toEqual([]);
-  });
-  it("nennt fehlende SV-Nummer und Diagnose", () => {
-    expect(
-      fehlendeKostenzuschussAngaben({
-        ...inhalt,
-        diagnoseIcd10: null,
-        patient: { ...inhalt.patient, svNummer: null },
-      }),
-    ).toEqual(["gültige Sozialversicherungsnummer", "Diagnose (ICD-10)"]);
-  });
-  it("verlangt bei Selbstzahlern nichts", () => {
-    expect(
-      fehlendeKostenzuschussAngaben({
-        ...inhalt,
-        diagnoseIcd10: null,
-        patient: { ...inhalt.patient, svNummer: null, versicherungstraeger: "privat" },
-      }),
-    ).toEqual([]);
   });
 });
 

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AktionsKnopf, Formular } from "@/components/formular";
 import { Kassieren } from "@/components/kassieren";
 import { BezahltAbzeichen, NotenStatus } from "@/components/noten-status";
+import { RechnungsortWahl } from "@/components/rechnungsort-wahl";
 import { Seitenkopf } from "@/components/seitenkopf";
 import { Zeichen } from "@/components/zeichen";
 import { datumIso, euro, formatDatum } from "@/lib/format";
@@ -34,11 +35,12 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
   const filter: Filter =
     typeof status === "string" && status in FILTER ? (status as Filter) : "alle";
   const api = await praxisApi();
-  const [noten, abrechenbar, ich, zahlung] = await Promise.all([
+  const [noten, abrechenbar, ich, zahlung, praxis] = await Promise.all([
     api.honorarnoten.liste(),
     api.honorarnoten.abrechenbar(),
     api.praxis.ich(),
     api.zahlungen.verfuegbar(),
+    api.praxis.einstellungen(),
   ]);
   // Die PDF enthält die Diagnose; die Assistenz sieht keine Akteninhalte (§ 45 PThG 2024).
   const therapeutisch = ich.praxis?.rolle !== "assistenz";
@@ -98,6 +100,7 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
                       className="flex flex-col gap-3"
                     >
                       <input type="hidden" name="patientId" value={p.patientId} />
+                      <RechnungsortWahl praxis={praxis} orte={praxis.ortAnschriften} />
                       <ul className="flex flex-col gap-2 text-sm">
                         {p.sitzungen.map((t) => (
                           <li key={t.id}>

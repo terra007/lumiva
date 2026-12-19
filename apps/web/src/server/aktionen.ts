@@ -113,11 +113,16 @@ export async function praxisSpeichern(_: Ergebnis, d: FormData): Promise<Ergebni
 export async function orteSpeichern(_: Ergebnis, d: FormData): Promise<Ergebnis> {
   return ausfuehren(async () =>
     (await api()).praxis.orteSpeichern({
-      // Ein Ort pro Zeile; Beistriche dürfen im Namen vorkommen.
-      orte: s(d, "orte")
-        .split("\n")
-        .map((o) => o.trim())
-        .filter(Boolean),
+      // Je Zeile Name und Anschrift; Zeilen ohne Namen fallen weg.
+      orte: d
+        .getAll("ortName")
+        .map((name, i) => ({
+          name: String(name).trim(),
+          strasse: String(d.getAll("ortStrasse")[i] ?? "").trim(),
+          plz: String(d.getAll("ortPlz")[i] ?? "").trim(),
+          ort: String(d.getAll("ortOrt")[i] ?? "").trim(),
+        }))
+        .filter((o) => o.name),
     }),
   );
 }
@@ -165,17 +170,10 @@ export async function patientBearbeiten(_: Ergebnis, d: FormData): Promise<Ergeb
   return r;
 }
 
-export async function bestaetigungenSpeichern(_: Ergebnis, d: FormData): Promise<Ergebnis> {
+/** Antrag auf Zuschuss heute gestellt: Die Erinnerung in Akte und Startseite verschwindet. */
+export async function zuschussAntragGestellt(_: Ergebnis, d: FormData): Promise<Ergebnis> {
   return ausfuehren(async () =>
-    (await api()).patienten.bestaetigungen({
-      id: s(d, "id"),
-      aerztlicheBestaetigungAm: s(d, "aerztlicheBestaetigungAm") || null,
-      bewilligungAm: s(d, "bewilligungAm") || null,
-      // Feld gibt es nur, wenn die KI eingerichtet ist; sonst unverändert lassen.
-      kiAufnahmeEinwilligungAm: d.has("kiAufnahmeEinwilligungAm")
-        ? s(d, "kiAufnahmeEinwilligungAm") || null
-        : undefined,
-    }),
+    (await api()).patienten.zuschussAntragGestellt({ id: s(d, "id"), am: wienDatum(new Date()) }),
   );
 }
 
@@ -305,6 +303,7 @@ export async function honorarnoteAusstellen(_: Ergebnis, d: FormData): Promise<E
     (await api()).honorarnoten.ausstellen({
       patientId: s(d, "patientId"),
       terminIds: d.getAll("terminIds").map(String),
+      rechnungsort: optional(d, "rechnungsort"),
     }),
   );
 }

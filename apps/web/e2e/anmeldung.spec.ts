@@ -90,7 +90,15 @@ test("Face ID einrichten und damit ohne Passwort und Code anmelden", async ({ pa
 
   await page.getByRole("button", { name: "Abmelden" }).click();
   await expect(page).toHaveURL(/\/anmelden$/);
-  await page.getByRole("button", { name: "Mit Face ID anmelden" }).click();
+  // Der Passkey im E-Mail-Feld (Autofill) kann schon vor dem Klick anmelden, weil das virtuelle
+  // Gerät sofort bestätigt; dann ist der Knopf weg. Beides ist eine Anmeldung mit Face ID.
+  await Promise.race([
+    page.waitForURL(/\/$/),
+    page
+      .getByRole("button", { name: "Mit Face ID anmelden" })
+      .click()
+      .catch(() => {}),
+  ]);
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByText("Praxis Face · Inhaber")).toBeVisible();
 });

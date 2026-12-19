@@ -1,15 +1,21 @@
 import { schema } from "@lumiva/db";
 import {
+  anschriftText,
+  ICD10_KATALOG,
+  icd10Liste,
   istGueltigeSvNummer,
-  kostenzuschussHinweise,
   loeschbarAb,
   wienDatum,
+  zuschussAntragFaellig,
 } from "@lumiva/domain";
-import { and, count, eq, inArray } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
+import { and, asc, count, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
+import { zuschussantragPdf } from "../pdf";
 import { patientenFilter, patientLaden } from "../sichtbarkeit";
 import { inPraxis, router, therapeutisch } from "../trpc";
-import { dec, decOpt, enc, kontaktLesen, protokollieren } from "../werkzeuge";
+import { dec, decOpt, enc, kontaktLesen, protokollieren, therapeutAngaben } from "../werkzeuge";
+import { letzteDiagnose } from "./doku";
 
 export const VERSICHERUNGSTRAEGER = ["oegk", "bvaeb", "svs", "kfa", "privat", "sonstige"] as const;
 
@@ -51,9 +57,7 @@ function entschluesselt(ctx: { praxis: Parameters<typeof dec>[0] }, p: PatientZe
     versicherungstraeger: p.versicherungstraeger,
     status: p.status,
     therapeutId: p.therapeutId,
-    aerztlicheBestaetigungAm: p.aerztlicheBestaetigungAm,
-    bewilligungAm: p.bewilligungAm,
-    kiAufnahmeEinwilligungAm: p.kiAufnahmeEinwilligungAm,
+    zuschussAntragAm: p.zuschussAntragAm,
     behandlungsende: p.behandlungsende,
     loeschbarAb: p.loeschbarAb,
     erstelltAm: p.erstelltAm,
@@ -77,7 +81,7 @@ function verschluesselteFelder(
   };
 }
 
-/** Anzahl der stattgefundenen Sitzungen je Patient (für die Kostenzuschuss-Regeln). */
+/** Anzahl der stattgefundenen Sitzungen je Patient (für die Erinnerung an den Zuschussantrag). */
 export async function sitzungenGezaehlt(
   db: Parameters<typeof patientLaden>[0]["db"],
   praxisId: string,
@@ -98,14 +102,19 @@ export async function sitzungenGezaehlt(
   return new Map(zeilen.map((z) => [z.patientId, z.anzahl]));
 }
 
-export function hinweiseFuer(p: Patient, erledigteSitzungen: number) {
-  if (p.status === "abgeschlossen") return [];
-  return kostenzuschussHinweise({
-    versicherungstraeger: p.versicherungstraeger,
-    naechsteSitzung: erledigteSitzungen + 1,
-    aerztlicheBestaetigungLiegtVor: p.aerztlicheBestaetigungAm !== null,
-    bewilligungLiegtVor: p.bewilligungAm !== null,
-  });
+/** Sitzungszahl und ob an den Antrag auf Zuschuss erinnert wird (nicht nach Therapieende). */
+function mitSitzungen(p: Patient, sitzungen: number) {
+  return {
+    ...p,
+    sitzungen,
+    zuschussAntragFaellig:
+      p.status !== "abgeschlossen" &&
+      zuschussAntragFaellig({
+        versicherungstraeger: p.versicherungstraeger,
+        sitzungen,
+        antragGestelltAm: p.zuschussAntragAm,
+      }),
+  };
 }
 
 export const patientenRouter = router({
@@ -134,10 +143,7 @@ export const patientenRouter = router({
         patienten.map((p) => p.id),
       );
       return patienten
-        .map((p) => {
-          const anzahl = sitzungen.get(p.id) ?? 0;
-          return { ...p, sitzungen: anzahl, hinweise: hinweiseFuer(p, anzahl) };
-        })
+        .map((p) => mitSitzungen(p, sitzungen.get(p.id) ?? 0))
         .sort((a, b) => a.nachname.localeCompare(b.nachname, "de-AT"));
     }),
 
@@ -145,7 +151,7 @@ export const patientenRouter = router({
     const p = entschluesselt(ctx, await patientLaden(ctx, input.id));
     const anzahl = (await sitzungenGezaehlt(ctx.db, ctx.praxis.id, [p.id])).get(p.id) ?? 0;
     await protokollieren(ctx, "gelesen", "patient", p.id);
-    return { ...p, sitzungen: anzahl, hinweise: hinweiseFuer(p, anzahl) };
+    return mitSitzungen(p, anzahl);
   }),
 
   anlegen: therapeutisch.input(stammdaten).mutation(async ({ ctx, input }) => {
@@ -171,26 +177,69 @@ export const patientenRouter = router({
       await protokollieren(ctx, "geaendert", "patient", input.id);
     }),
 
-  bestaetigungen: therapeutisch
-    .input(
-      z.object({
-        id: z.uuid(),
-        aerztlicheBestaetigungAm: z.iso.date().nullable(),
-        bewilligungAm: z.iso.date().nullable(),
-        kiAufnahmeEinwilligungAm: z.iso.date().nullable().optional(),
-      }),
-    )
+  /** Antrag auf Zuschuss Psychotherapie als PDF, vorausgefüllt aus Akte und Praxis. */
+  zuschussantragPdf: therapeutisch
+    .input(z.object({ id: z.uuid() }))
+    .query(async ({ ctx, input }) => {
+      const p = entschluesselt(ctx, await patientLaden(ctx, input.id));
+      const [[praxis], therapeut, diagnose, sitzungen] = await Promise.all([
+        ctx.db.select().from(schema.praxen).where(eq(schema.praxen.id, ctx.praxis.id)),
+        therapeutAngaben(ctx.db, ctx.praxis.id, p.therapeutId),
+        letzteDiagnose(ctx, p.id),
+        ctx.db
+          .select({ beginn: schema.termine.beginn, ende: schema.termine.ende })
+          .from(schema.termine)
+          .where(
+            and(
+              eq(schema.termine.praxisId, ctx.praxis.id),
+              eq(schema.termine.patientId, p.id),
+              eq(schema.termine.status, "erledigt"),
+            ),
+          )
+          .orderBy(asc(schema.termine.beginn)),
+      ]);
+      if (!praxis) throw new TRPCError({ code: "NOT_FOUND" });
+      const katalog = new Map(ICD10_KATALOG.map((e) => [e.code, e.text]));
+      const bytes = await zuschussantragPdf({
+        datum: wienDatum(new Date()),
+        praxis: {
+          name: praxis.name,
+          anschrift: anschriftText(praxis),
+          telefon: praxis.telefon,
+          email: praxis.email,
+        },
+        therapeut,
+        patient: {
+          vorname: p.vorname,
+          nachname: p.nachname,
+          geburtsdatum: p.geburtsdatum,
+          svNummer: p.svNummer || null,
+          versicherungstraeger: p.versicherungstraeger,
+          anschrift: anschriftText(p.kontakt) || null,
+        },
+        diagnosen: icd10Liste(diagnose).map((code) => ({ code, text: katalog.get(code) ?? null })),
+        sitzungen: sitzungen.map((t) => ({
+          datum: wienDatum(t.beginn),
+          dauerMinuten: Math.round((t.ende.getTime() - t.beginn.getTime()) / 60_000),
+        })),
+      });
+      await protokollieren(ctx, "pdf", "patient", p.id, { dokument: "zuschussantrag" });
+      return {
+        dateiname: `Antrag-Zuschuss-${p.nachname}.pdf`,
+        base64: Buffer.from(bytes).toString("base64"),
+      };
+    }),
+
+  /** Antrag auf Zuschuss gestellt (Datum) oder zurückgenommen (null): steuert die Erinnerung. */
+  zuschussAntragGestellt: therapeutisch
+    .input(z.object({ id: z.uuid(), am: z.iso.date().nullable() }))
     .mutation(async ({ ctx, input }) => {
       await patientLaden(ctx, input.id);
       await ctx.db
         .update(schema.patienten)
-        .set({
-          aerztlicheBestaetigungAm: input.aerztlicheBestaetigungAm,
-          bewilligungAm: input.bewilligungAm,
-          kiAufnahmeEinwilligungAm: input.kiAufnahmeEinwilligungAm,
-        })
+        .set({ zuschussAntragAm: input.am })
         .where(eq(schema.patienten.id, input.id));
-      await protokollieren(ctx, "geaendert", "patient", input.id, { feld: "bestaetigungen" });
+      await protokollieren(ctx, "geaendert", "patient", input.id, { feld: "zuschussAntrag" });
     }),
 
   status: therapeutisch

@@ -27,3 +27,31 @@ export function anschriftZerlegen(text: string): Anschrift {
 export function anschriftText(a: Anschrift): string {
   return [a.strasse.trim(), `${a.plz.trim()} ${a.ort.trim()}`.trim()].filter(Boolean).join(", ");
 }
+
+/** Ob eine Anschrift vollständig ist: Straße, PLZ und Ort. */
+export function anschriftVollstaendig(a: Anschrift | undefined): a is Anschrift {
+  return Boolean(a?.strasse.trim() && a.plz.trim() && a.ort.trim());
+}
+
+/**
+ * Rechnungsadresse einer Honorarnote, wenn die Praxis an mehreren Orten arbeitet: die Anschrift
+ * des Orts der Sitzungen. Stehen Sitzungen an verschiedenen Orten auf der Note, gilt der Ort der
+ * letzten Sitzung. Ohne hinterlegte Anschrift für den Ort: die Anschrift der Praxis.
+ * `wahl` überschreibt das: Name eines Orts oder „praxis“.
+ */
+export function rechnungsanschrift(opts: {
+  praxis: Anschrift;
+  orte: Record<string, Anschrift>;
+  /** Orte der Sitzungen in zeitlicher Reihenfolge (null: ohne Ort). */
+  sitzungsorte: (string | null)[];
+  wahl?: string | null;
+}): Anschrift {
+  const { praxis, orte, sitzungsorte, wahl } = opts;
+  if (wahl === "praxis") return praxis;
+  if (wahl) return anschriftVollstaendig(orte[wahl]) ? orte[wahl] : praxis;
+  for (const ort of [...sitzungsorte].reverse()) {
+    const a = ort ? orte[ort] : undefined;
+    if (anschriftVollstaendig(a)) return a;
+  }
+  return praxis;
+}

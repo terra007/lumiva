@@ -27,7 +27,7 @@ const praxisDaten = z.object({
 });
 
 const STANDARD_SITZUNGSARTEN = [
-  { name: "Erstgespräch", dauerMinuten: 50, honorarCent: 9000 },
+  { name: "Erster Kontakt", dauerMinuten: 50, honorarCent: 9000 },
   { name: "Einzelsitzung", dauerMinuten: 50, honorarCent: 9000 },
   { name: "Doppelsitzung", dauerMinuten: 100, honorarCent: 18000 },
   { name: "Paarsitzung", dauerMinuten: 75, honorarCent: 13000 },
@@ -118,6 +118,7 @@ export const praxisRouter = router({
       email: praxis.email ?? "",
       iban: praxis.iban ?? "",
       terminOrte: praxis.terminOrte,
+      ortAnschriften: praxis.ortAnschriften,
       berufsbezeichnung: mitglied?.berufsbezeichnung ?? "",
       rolle: ctx.praxis.rolle,
     };
@@ -150,12 +151,49 @@ export const praxisRouter = router({
   /** Orte, an denen die Praxis Termine hat, für die Auswahl beim Termin. */
   orte: inPraxis.query(({ ctx }) => praxisOrte(ctx.db, ctx.praxis.id)),
 
+  /**
+   * Orte mit Rechnungsadresse. Die Anschrift ist freiwillig; wenn angegeben, dann vollständig,
+   * weil sie so auf der Honorarnote steht.
+   */
   orteSpeichern: inhaberIn
-    .input(z.object({ orte: z.array(z.string().trim().min(1).max(80)).max(10) }))
+    .input(
+      z.object({
+        orte: z
+          .array(
+            z.object({
+              name: z.string().trim().min(1).max(80),
+              strasse: z.string().trim().max(200).default(""),
+              plz: z.string().trim().max(10).default(""),
+              ort: z.string().trim().max(100).default(""),
+            }),
+          )
+          .max(10),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
+      const namen = new Set<string>();
+      const anschriften: Record<string, { strasse: string; plz: string; ort: string }> = {};
+      for (const o of input.orte) {
+        if (namen.has(o.name)) continue;
+        namen.add(o.name);
+        const teile = [o.strasse, o.plz, o.ort];
+        if (teile.every((t) => !t)) continue;
+        if (teile.some((t) => !t))
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Bitte die Anschrift für „${o.name}“ vollständig angeben (Straße, PLZ, Ort) oder ganz leer lassen.`,
+          });
+        // Österreichische Postleitzahlen sind vierstellig.
+        if (!/^\d{4}$/.test(o.plz))
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Die PLZ für „${o.name}“ hat vier Ziffern.`,
+          });
+        anschriften[o.name] = { strasse: o.strasse, plz: o.plz, ort: o.ort };
+      }
       await ctx.db
         .update(schema.praxen)
-        .set({ terminOrte: [...new Set(input.orte)] })
+        .set({ terminOrte: [...namen], ortAnschriften: anschriften })
         .where(eq(schema.praxen.id, ctx.praxis.id));
     }),
 

@@ -1,5 +1,14 @@
 "use client";
-import { type ReactNode, startTransition, useActionState, useEffect, useRef } from "react";
+import { plzNachschlagen } from "@lumiva/domain";
+import {
+  type ReactNode,
+  startTransition,
+  useActionState,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { Ergebnis } from "@/server/aktionen";
 import { Zeichen } from "./zeichen";
 
@@ -14,6 +23,7 @@ export function Formular({
   className = "flex flex-col gap-4",
   zuruecksetzen = false,
   trotzKnopf = "Trotzdem speichern",
+  erfolg,
 }: {
   aktion: Aktion;
   children?: ReactNode;
@@ -24,10 +34,15 @@ export function Formular({
   zuruecksetzen?: boolean;
   /** Knopf unter einer Warnung (z. B. Überschneidung), der mit `trotz=ja` erneut absendet. */
   trotzKnopf?: string;
+  /** Nach Erfolg kurz ein Häkchen mit diesem Text über dem Bildschirm, z. B. „Termin angelegt“. */
+  erfolg?: string;
 }) {
   const [ergebnis, ausfuehren, laeuft] = useActionState(aktion, null);
   const ref = useRef<HTMLFormElement>(null);
+  // Zählt die Erfolge, damit das Häkchen auch beim zweiten Termin wieder erscheint.
+  const [erfolge, setErfolge] = useState(0);
   useEffect(() => {
+    if (ergebnis?.ok) setErfolge((n) => n + 1);
     if (zuruecksetzen && ergebnis?.ok) ref.current?.reset();
   }, [ergebnis, zuruecksetzen]);
   return (
@@ -43,6 +58,7 @@ export function Formular({
       className={className}
     >
       {children}
+      {erfolg && erfolge > 0 && <Haekchen key={erfolge} text={erfolg} />}
       {ergebnis?.fehler && (
         <p
           role="alert"
@@ -80,6 +96,26 @@ export function Formular({
         </button>
       </div>
     </form>
+  );
+}
+
+/** Häkchen in der Bildschirmmitte, blendet sich nach gut einer Sekunde selbst aus. */
+function Haekchen({ text }: { text: string }) {
+  const [weg, setWeg] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setWeg(true), 1500);
+    return () => clearTimeout(t);
+  }, []);
+  if (weg) return null;
+  return (
+    <div role="status" className="pointer-events-none fixed inset-0 z-50 grid place-items-center">
+      <div className="flex animate-bestaetigt flex-col items-center gap-3 rounded-3xl bg-white/95 px-8 py-6 shadow-xl dark:bg-zinc-900/95">
+        <span className="grid size-16 place-items-center rounded-full bg-emerald-600 text-white">
+          <Zeichen name="haken" className="size-9" />
+        </span>
+        <span className="font-semibold">{text}</span>
+      </div>
+    </div>
   );
 }
 
@@ -208,26 +244,92 @@ export function AnschriftFelder({
         placeholder="Musterstraße 1/3"
         autoComplete={autoComplete ? "street-address" : "off"}
       />
-      <div className="grid grid-cols-[7rem_1fr] gap-4">
-        <Feld
-          name="plz"
-          label="PLZ"
-          pflicht={pflicht}
-          wert={wert?.plz}
-          inputMode="numeric"
-          placeholder="1010"
-          maxLength={10}
-          autoComplete={autoComplete ? "postal-code" : "off"}
-        />
-        <Feld
-          name="ort"
-          label="Ort"
-          pflicht={pflicht}
-          wert={wert?.ort}
-          placeholder="Wien"
-          autoComplete={autoComplete ? "address-level2" : "off"}
-        />
-      </div>
+      <PlzOrtFelder
+        className="grid grid-cols-[7rem_1fr] gap-4"
+        plz={wert?.plz}
+        ort={wert?.ort}
+        pflicht={pflicht}
+        autoComplete={autoComplete}
+      />
     </>
+  );
+}
+
+/** Das Verzeichnis ist gut 250 KB groß und wird erst beim Tippen einer PLZ geladen. */
+let verzeichnis: Promise<Record<string, string[]>> | undefined;
+function plzVerzeichnis() {
+  verzeichnis ??= import("@lumiva/domain/plz-at.json").then((m) => m.default);
+  return verzeichnis;
+}
+
+/**
+ * PLZ und Ort: Zur PLZ wird der Ort nachgeschlagen und eingetragen, solange er leer ist oder
+ * noch vom Nachschlagen stammt; von Hand Geschriebenes bleibt. Weitere Orte zur PLZ als Vorschläge.
+ */
+export function PlzOrtFelder({
+  plz,
+  ort,
+  namen = { plz: "plz", ort: "ort" },
+  ortLabel = "Ort",
+  pflicht = false,
+  autoComplete = true,
+  className,
+}: {
+  plz?: string;
+  ort?: string;
+  namen?: { plz: string; ort: string };
+  ortLabel?: string;
+  pflicht?: boolean;
+  autoComplete?: boolean;
+  className?: string;
+}) {
+  const liste = useId();
+  const rahmen = useRef<HTMLDivElement>(null);
+  const eingetragen = useRef<string | null>(null);
+  const [vorschlaege, setVorschlaege] = useState<string[]>([]);
+
+  async function nachschlagen(wert: string) {
+    const { postort, orte } = plzNachschlagen(await plzVerzeichnis(), wert);
+    setVorschlaege(orte);
+    const feld = rahmen.current?.querySelector<HTMLInputElement>(`input[name="${namen.ort}"]`);
+    if (!feld || !postort) return;
+    if (feld.value.trim() === "" || feld.value === eingetragen.current) {
+      feld.value = postort;
+      eingetragen.current = postort;
+    }
+  }
+
+  return (
+    <div ref={rahmen} className={className}>
+      <Feld
+        name={namen.plz}
+        label="PLZ"
+        pflicht={pflicht}
+        wert={plz}
+        inputMode="numeric"
+        placeholder="1010"
+        maxLength={10}
+        autoComplete={autoComplete ? "postal-code" : "off"}
+        onChange={(e) => {
+          if (/^\d{4}$/.test(e.currentTarget.value.trim()))
+            void nachschlagen(e.currentTarget.value);
+          else setVorschlaege([]);
+        }}
+      />
+      <Feld
+        name={namen.ort}
+        label={ortLabel}
+        pflicht={pflicht}
+        wert={ort}
+        placeholder="Wien"
+        list={vorschlaege.length > 1 ? liste : undefined}
+        autoComplete={autoComplete ? "address-level2" : "off"}
+      />
+      <datalist id={liste}>
+        {vorschlaege.map((o) => (
+          <option key={o} value={o} />
+        ))}
+      </datalist>
+    </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Fragment } from "react";
 import { Linking, Pressable, View } from "react-native";
@@ -8,15 +8,7 @@ import { ThemedText } from "@/components/themed-text";
 import { Abzeichen, Fehler, Karte, Knopf, Laden, Seite, Trenner, Zeichen } from "@/components/ui";
 import { Spacing } from "@/constants/theme";
 import { useTheme } from "@/hooks/use-theme";
-import {
-  fehlerText,
-  formatDatum,
-  hinweisText,
-  STATUS,
-  TRAEGER,
-  uhrzeit,
-  wienDatum,
-} from "@/lib/format";
+import { fehlerText, formatDatum, STATUS, TRAEGER, uhrzeit, wienDatum } from "@/lib/format";
 import type { Termin } from "@/lib/termine";
 import { useTRPC } from "@/lib/trpc";
 
@@ -27,7 +19,16 @@ export default function Patient() {
   const trpc = useTRPC();
   const theme = useTheme();
   const jetzt = new Date();
+  const qc = useQueryClient();
   const p = useQuery(trpc.patienten.details.queryOptions({ id }));
+  const antragGestellt = useMutation(
+    trpc.patienten.zuschussAntragGestellt.mutationOptions({
+      onSuccess: () => {
+        qc.invalidateQueries({ queryKey: trpc.patienten.details.queryKey({ id }) });
+        qc.invalidateQueries({ queryKey: trpc.patienten.liste.queryKey() });
+      },
+    }),
+  );
   const ich = useQuery(trpc.praxis.ich.queryOptions());
   // Die Assistenz sieht keine Akteninhalte; die API lehnt es ohnehin ab.
   const rolle = ich.data?.praxis?.rolle;
@@ -50,6 +51,10 @@ export default function Patient() {
   const telefon = d.kontakt.telefon;
   const kommend = (termine.data ?? []).filter((t) => t.beginn >= jetzt);
   const vergangen = (termine.data ?? []).filter((t) => t.beginn < jetzt).reverse();
+  // Doku gehört zu einer geplanten oder abgeschlossenen Sitzung, die neueste zuerst.
+  const zurSitzung = (termine.data ?? [])
+    .filter((t) => t.status === "geplant" || t.status === "erledigt")
+    .reverse();
   return (
     <Seite
       titel={`${d.vorname} ${d.nachname}`}
@@ -61,7 +66,7 @@ export default function Patient() {
       laedt={p.isRefetching}
     >
       <Stack.Screen options={{ title: `${d.vorname} ${d.nachname}` }} />
-      {d.hinweise.length > 0 && (
+      {darfAkte && d.zuschussAntragFaellig && (
         <View
           style={{
             flexDirection: "row",
@@ -72,12 +77,17 @@ export default function Patient() {
           }}
         >
           <Zeichen name="hinweis" farbe="hinweis" />
-          <View style={{ flex: 1, gap: Spacing.one }}>
-            {d.hinweise.map((h) => (
-              <ThemedText key={h.art} type="small" themeColor="hinweis">
-                {hinweisText(h)}
-              </ThemedText>
-            ))}
+          <View style={{ flex: 1, gap: Spacing.two }}>
+            <ThemedText type="small" themeColor="hinweis">
+              Antrag auf Zuschuss Psychotherapie: {d.sitzungen} Sitzungen. Das vorausgefüllte PDF
+              gibt es in der Web-App.
+            </ThemedText>
+            <Knopf
+              text="Antrag gestellt"
+              art="zweit"
+              deaktiviert={antragGestellt.isPending}
+              onPress={() => antragGestellt.mutate({ id, am: wienDatum(new Date()) })}
+            />
           </View>
         </View>
       )}
@@ -118,13 +128,7 @@ export default function Patient() {
       />
       <Termine titel="Kommende Termine" termine={kommend.slice(0, 6)} leer="Keine geplant." />
       <Termine titel="Letzte Sitzungen" termine={vergangen.slice(0, 6)} leer="Noch keine." />
-      {darfAkte && (
-        <Doku
-          patientId={id}
-          sitzungen={vergangen}
-          sitzungErlaubt={d.kiAufnahmeEinwilligungAm !== null}
-        />
-      )}
+      {darfAkte && <Doku patientId={id} sitzungen={zurSitzung} />}
       <ThemedText type="small" themeColor="textSecondary">
         Honorarnoten bearbeitest du in der Web-App.
       </ThemedText>

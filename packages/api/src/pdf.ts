@@ -220,3 +220,167 @@ export async function honorarnotePdf(
 
   return doc.save();
 }
+
+/** Inhalt des Antrags auf Zuschuss zur Psychotherapie, aus Akte und Praxis zusammengestellt. */
+export type ZuschussantragInhalt = {
+  datum: string;
+  praxis: { name: string; anschrift: string; telefon: string | null; email: string | null };
+  therapeut: { name: string; berufsbezeichnung: string | null };
+  patient: {
+    vorname: string;
+    nachname: string;
+    geburtsdatum: string;
+    svNummer: string | null;
+    versicherungstraeger: string;
+    anschrift: string | null;
+  };
+  /** Letzte Diagnosen mit Text aus dem ICD-10-Katalog, soweit bekannt. */
+  diagnosen: { code: string; text: string | null }[];
+  /** Stattgefundene Sitzungen in zeitlicher Reihenfolge. */
+  sitzungen: { datum: string; dauerMinuten: number }[];
+};
+
+/**
+ * Antrag auf Zuschuss zur Psychotherapie als PDF, A4: vorausgefüllt mit Patient, Diagnose und
+ * bisherigen Sitzungen; beantragte Sitzungen, Begründung und Unterschriften kommen von Hand dazu.
+ * Ein eigenes Formular von LUMIVA, kein amtliches Formular der Kasse.
+ */
+export async function zuschussantragPdf(a: ZuschussantragInhalt): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.setTitle("Antrag auf Zuschuss Psychotherapie");
+  doc.setAuthor(a.praxis.name);
+  doc.setCreator("LUMIVA");
+  const seite = doc.addPage([595.28, 841.89]);
+  const schrift = await doc.embedFont(StandardFonts.Helvetica);
+  const fett = await doc.embedFont(StandardFonts.HelveticaBold);
+  const dunkel = rgb(0.11, 0.14, 0.19);
+  const grau = rgb(0.36, 0.39, 0.45);
+  const links = 56;
+  const rechts = 539;
+  let y = 790;
+  const text = (
+    t: string,
+    x: number,
+    opts: { groesse?: number; bold?: boolean; farbe?: typeof dunkel } = {},
+  ) =>
+    seite.drawText(druckbar(t), {
+      x,
+      y,
+      size: opts.groesse ?? 10,
+      font: opts.bold ? fett : schrift,
+      color: opts.farbe ?? dunkel,
+    });
+  const linie = (von: number, bis: number) =>
+    seite.drawLine({
+      start: { x: von, y: y - 3 },
+      end: { x: bis, y: y - 3 },
+      thickness: 0.5,
+      color: grau,
+    });
+  /** Bricht Text auf die Breite um, damit lange Diagnosen und Sitzungslisten nicht überstehen. */
+  const umbrechen = (t: string, breite: number): string[] => {
+    const zeilen: string[] = [];
+    let aktuell = "";
+    for (const wort of druckbar(t).split(" ")) {
+      const probe = aktuell ? `${aktuell} ${wort}` : wort;
+      if (aktuell && schrift.widthOfTextAtSize(probe, 10) > breite) {
+        zeilen.push(aktuell);
+        aktuell = wort;
+      } else aktuell = probe;
+    }
+    if (aktuell) zeilen.push(aktuell);
+    return zeilen;
+  };
+  const abschnitt = (titel: string) => {
+    y -= 26;
+    text(titel, links, { bold: true, groesse: 11 });
+    y -= 16;
+  };
+  const angabe = (k: string, v: string) => {
+    text(k, links, { farbe: grau });
+    const zeilen = umbrechen(v, rechts - links - 150);
+    for (const [i, z] of zeilen.entries()) {
+      if (i > 0) y -= 13;
+      text(z, links + 150);
+    }
+    y -= 15;
+  };
+
+  // Kopf: Praxis und Therapeut
+  text(a.praxis.name, links, { groesse: 14, bold: true });
+  y -= 16;
+  text(
+    a.therapeut.name + (a.therapeut.berufsbezeichnung ? `, ${a.therapeut.berufsbezeichnung}` : ""),
+    links,
+    {
+      farbe: grau,
+    },
+  );
+  for (const t of [
+    a.praxis.anschrift,
+    [a.praxis.telefon, a.praxis.email].filter(Boolean).join(" · "),
+  ]) {
+    if (!t) continue;
+    y -= 13;
+    text(t, links, { farbe: grau });
+  }
+
+  y -= 36;
+  text(
+    `An: ${TRAEGER_NAME[a.patient.versicherungstraeger] ?? a.patient.versicherungstraeger}`,
+    links,
+  );
+  y -= 30;
+  text("Antrag auf Zuschuss Psychotherapie", links, { groesse: 16, bold: true });
+  const datum = `Datum: ${formatDatum(a.datum)}`;
+  text(datum, rechts - schrift.widthOfTextAtSize(druckbar(datum), 10), {});
+
+  abschnitt("Patient");
+  angabe("Name", `${a.patient.vorname} ${a.patient.nachname}`);
+  angabe("Geburtsdatum", formatDatum(a.patient.geburtsdatum));
+  angabe("Sozialversicherungsnr.", a.patient.svNummer || "–");
+  angabe("Anschrift", a.patient.anschrift || "–");
+
+  abschnitt("Diagnose (ICD-10)");
+  if (a.diagnosen.length === 0) angabe("Diagnose", "–");
+  for (const d of a.diagnosen) angabe(d.code, d.text ?? "");
+
+  abschnitt("Bisherige Behandlung");
+  const [erste] = a.sitzungen;
+  angabe("Beginn", erste ? formatDatum(erste.datum) : "–");
+  angabe("Setting", "Einzeltherapie");
+  // Bis zwölf Sitzungen mit Datum, darüber der Zeitraum, damit alles auf eine Seite passt.
+  const letzte = a.sitzungen.at(-1);
+  angabe(
+    "Sitzungen bisher",
+    a.sitzungen.length === 0
+      ? "0"
+      : a.sitzungen.length <= 12
+        ? `${a.sitzungen.length}: ${a.sitzungen.map((s) => formatDatum(s.datum)).join(", ")}`
+        : `${a.sitzungen.length} (${formatDatum(erste?.datum ?? "")} bis ${formatDatum(letzte?.datum ?? "")})`,
+  );
+
+  abschnitt("Beantragt");
+  for (const k of ["Weitere Sitzungen", "Frequenz"]) {
+    text(k, links, { farbe: grau });
+    linie(links + 150, links + 330);
+    y -= 22;
+  }
+  text("Begründung und Behandlungsziele", links, { farbe: grau });
+  y -= 22;
+  for (let i = 0; i < 6; i++) {
+    linie(links, rechts);
+    y -= 22;
+  }
+
+  // Unterschriften
+  y = Math.min(y - 20, 140);
+  linie(links, links + 200);
+  linie(rechts - 200, rechts);
+  y -= 14;
+  text("Ort, Datum und Unterschrift des Patienten", links, { groesse: 8, farbe: grau });
+  const unter = "Unterschrift und Stempel des Therapeuten";
+  text(unter, rechts - schrift.widthOfTextAtSize(unter, 8), { groesse: 8, farbe: grau });
+
+  return doc.save();
+}

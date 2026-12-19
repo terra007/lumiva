@@ -1,5 +1,6 @@
 import { type Datenbank, datenbankVerbinden, schema } from "@lumiva/db";
-import { neuerSchluessel } from "@lumiva/db/crypto";
+import { entschluesseln, neuerSchluessel } from "@lumiva/db/crypto";
+import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createCaller } from "./index";
 import type { Kontext } from "./trpc";
@@ -111,14 +112,7 @@ describe("LUMIVA-API", () => {
     const details = await api.patienten.details({ id: patientId });
     expect(details.sitzungen).toBe(1);
     expect(details.kontakt).toMatchObject({ strasse: "Testgasse 2", plz: "1020", ort: "Wien" });
-    expect(details.hinweise).toEqual([{ art: "aerztliche-bestaetigung-fehlt" }]);
-
-    // Ohne Diagnose keine Honorarnote für den Kostenzuschuss.
-    await expect(
-      api.honorarnoten.ausstellen({ patientId, terminIds: [erster?.id ?? ""] }),
-    ).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
-    });
+    expect(details.zuschussAntragFaellig).toBe(false);
     await api.doku.anlegen({
       patientId,
       terminId: erster?.id,
@@ -295,7 +289,9 @@ describe("LUMIVA-API", () => {
     let api = createCaller(await kontextFuer(olga));
     await api.praxis.anlegen({ name: "Praxis Ort", strasse: "Ring 1", plz: "1010", ort: "Wien" });
     api = createCaller(await kontextFuer(olga));
-    await api.praxis.orteSpeichern({ orte: ["Wien", "Eggendorf im Thale", "Wien"] });
+    await api.praxis.orteSpeichern({
+      orte: [{ name: "Wien" }, { name: "Eggendorf im Thale" }, { name: "Wien" }],
+    });
     expect(await api.praxis.orte()).toEqual(["Wien", "Eggendorf im Thale"]);
 
     const [art] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
@@ -358,10 +354,154 @@ describe("LUMIVA-API", () => {
     expect(nachAbsage.ueberschneidungen).toHaveLength(1);
 
     // Entfernt die Praxis einen Ort, bleibt er an alten Terminen erhalten, neu wählbar ist er nicht.
-    await api.praxis.orteSpeichern({ orte: ["Wien"] });
+    await api.praxis.orteSpeichern({ orte: [{ name: "Wien" }] });
     await api.termine.ort({ id: erster?.id ?? "", ort: "Eggendorf im Thale" });
     await expect(
       api.termine.ort({ id: dritter?.id ?? "", ort: "Eggendorf im Thale" }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("schreibt die Rechnungsadresse des Orts der Sitzungen auf die Honorarnote", async () => {
+    const rita = await benutzerAnlegen("rita", "Mag. Rita Rechnung");
+    let api = createCaller(await kontextFuer(rita));
+    await api.praxis.anlegen({ name: "Praxis Zwei", strasse: "Ring 1", plz: "1010", ort: "Wien" });
+    const ktx = await kontextFuer(rita);
+    api = createCaller(ktx);
+    // Anschrift halb ausgefüllt: abgelehnt; PLZ mit vier Ziffern.
+    await expect(
+      api.praxis.orteSpeichern({ orte: [{ name: "Wien", strasse: "Heinrichsgasse 3" }] }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      api.praxis.orteSpeichern({
+        orte: [{ name: "Wien", strasse: "Heinrichsgasse 3", plz: "10100", ort: "Wien" }],
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await api.praxis.orteSpeichern({
+      orte: [
+        { name: "Wien", strasse: "Heinrichsgasse 3", plz: "1010", ort: "Wien" },
+        {
+          name: "Eggendorf im Thale",
+          strasse: "Hauptstraße 1",
+          plz: "2031",
+          ort: "Eggendorf im Thale",
+        },
+        { name: "Hausbesuch" },
+      ],
+    });
+    expect(await api.praxis.orte()).toEqual(["Wien", "Eggendorf im Thale", "Hausbesuch"]);
+    expect((await api.praxis.einstellungen()).ortAnschriften).toEqual({
+      Wien: { strasse: "Heinrichsgasse 3", plz: "1010", ort: "Wien" },
+      "Eggendorf im Thale": { strasse: "Hauptstraße 1", plz: "2031", ort: "Eggendorf im Thale" },
+    });
+
+    const [art] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
+    const { id: patientId } = await api.patienten.anlegen({
+      vorname: "Eva",
+      nachname: "Egger",
+      geburtsdatum: "1985-05-05",
+      svNummer: "1237 010180",
+      versicherungstraeger: "oegk",
+      kontakt: { telefon: "", email: "", strasse: "Feld 2", plz: "2054", ort: "Haugsdorf" },
+    });
+    const sitzung = async (tag: string, ort: string) => {
+      await api.termine.anlegen({
+        patientId,
+        sitzungsartId: art?.id ?? "",
+        beginn: new Date(`${tag}T08:00:00Z`),
+        ort,
+      });
+      const [t] = await api.termine.zeitraum({
+        von: new Date(`${tag}T00:00:00Z`),
+        bis: new Date(`${tag}T23:00:00Z`),
+      });
+      await api.termine.status({ id: t?.id ?? "", status: "erledigt" });
+      return t?.id ?? "";
+    };
+    const a = await sitzung("2026-12-01", "Eggendorf im Thale");
+    await api.doku.anlegen({
+      patientId,
+      terminId: a,
+      art: "erstgespraech",
+      inhalt: "x",
+      diagnoseIcd10: ["F32.1"],
+    });
+    const b = await sitzung("2026-12-08", "Wien");
+    const c = await sitzung("2026-12-15", "Hausbesuch");
+
+    const anschrift = async (id: string) => {
+      const [note] = await db
+        .select()
+        .from(schema.honorarnoten)
+        .where(eq(schema.honorarnoten.id, id));
+      const p = ktx.praxis;
+      if (!note || !p) throw new Error("keine Note");
+      return JSON.parse(entschluesseln(note.inhaltEnc, p.schluessel, `honorarnoten.inhalt:${id}`))
+        .praxis.anschrift;
+    };
+    // Nach dem Ort der Sitzung.
+    expect(
+      await anschrift((await api.honorarnoten.ausstellen({ patientId, terminIds: [a] })).id),
+    ).toBe("Hauptstraße 1, 2031 Eggendorf im Thale");
+    // Mehrere Orte: der letzte mit Anschrift (Hausbesuch hat keine), hier Wien.
+    const gemischt = await api.honorarnoten.ausstellen({ patientId, terminIds: [b, c] });
+    expect(await anschrift(gemischt.id)).toBe("Heinrichsgasse 3, 1010 Wien");
+    // Von Hand gewählt: die Praxisanschrift.
+    await api.honorarnoten.stornieren({ id: gemischt.id });
+    const praxis = await api.honorarnoten.ausstellen({
+      patientId,
+      terminIds: [b, c],
+      rechnungsort: "praxis",
+    });
+    expect(await anschrift(praxis.id)).toBe("Ring 1, 1010 Wien");
+  });
+
+  it("erinnert ab der 6. Sitzung an den Antrag auf Zuschuss und erstellt ihn als PDF", async () => {
+    const zora = await benutzerAnlegen("zora", "Mag. Zora Zuschuss");
+    let api = createCaller(await kontextFuer(zora));
+    await api.praxis.anlegen({
+      name: "Praxis Antrag",
+      strasse: "Ring 1",
+      plz: "1010",
+      ort: "Wien",
+    });
+    api = createCaller(await kontextFuer(zora));
+    const [art] = (await api.praxis.sitzungsarten()).filter((s) => s.name === "Einzelsitzung");
+    const { id: patientId } = await api.patienten.anlegen({
+      vorname: "Zeno",
+      nachname: "Zach",
+      geburtsdatum: "1980-02-02",
+      svNummer: "1237 010180",
+      versicherungstraeger: "oegk",
+      kontakt: { telefon: "", email: "", strasse: "Gasse 3", plz: "1100", ort: "Wien" },
+    });
+    await api.termine.anlegen({
+      patientId,
+      sitzungsartId: art?.id ?? "",
+      beginn: new Date("2026-09-01T08:00:00Z"),
+      anzahl: 6,
+    });
+    const termine = await api.termine.zeitraum({
+      von: new Date("2026-09-01"),
+      bis: new Date("2026-11-01"),
+      patientId,
+    });
+    expect(termine).toHaveLength(6);
+    for (const t of termine.slice(0, 5)) await api.termine.status({ id: t.id, status: "erledigt" });
+    expect((await api.patienten.details({ id: patientId })).zuschussAntragFaellig).toBe(false);
+    await api.termine.status({ id: termine[5]?.id ?? "", status: "erledigt" });
+    expect((await api.patienten.details({ id: patientId })).zuschussAntragFaellig).toBe(true);
+    expect(
+      (await api.patienten.liste()).find((p) => p.id === patientId)?.zuschussAntragFaellig,
+    ).toBe(true);
+
+    await api.doku.anlegen({ patientId, art: "verlauf", inhalt: "x", diagnoseIcd10: ["F32.1"] });
+    const pdf = await api.patienten.zuschussantragPdf({ id: patientId });
+    expect(pdf.dateiname).toBe("Antrag-Zuschuss-Zach.pdf");
+    expect(Buffer.from(pdf.base64, "base64").subarray(0, 4).toString()).toBe("%PDF");
+
+    await api.patienten.zuschussAntragGestellt({ id: patientId, am: "2026-11-02" });
+    const danach = await api.patienten.details({ id: patientId });
+    expect(danach.zuschussAntragFaellig).toBe(false);
+    expect(danach.zuschussAntragAm).toBe("2026-11-02");
   });
 });

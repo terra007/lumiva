@@ -1,18 +1,18 @@
 import Link from "next/link";
 import { DokuText } from "@/components/doku-text";
-import { AktionsKnopf, Feld, Formular } from "@/components/formular";
+import { AktionsKnopf, Formular } from "@/components/formular";
 import { Icd10Auswahl } from "@/components/icd10-auswahl";
 import { Kassieren, KassierenKnopf } from "@/components/kassieren";
 import { KiAufnahme } from "@/components/ki-aufnahme";
 import { BezahltAbzeichen, NotenStatus } from "@/components/noten-status";
+import { RechnungsortWahl } from "@/components/rechnungsort-wahl";
 import { Seitenkopf } from "@/components/seitenkopf";
-import { Zeichen } from "@/components/zeichen";
+import { ZuschussAntrag } from "@/components/zuschuss-antrag";
 import {
   DOKU_ART,
   datumIso,
   euro,
   formatDatum,
-  hinweisText,
   TERMIN_STATUS,
   TRAEGER,
   uhrzeit,
@@ -20,7 +20,6 @@ import {
 import {
   aufgabeAnlegen,
   aufgabeErledigen,
-  bestaetigungenSpeichern,
   dokuAnlegen,
   dokuLoeschen,
   dokuWiederherstellen,
@@ -48,7 +47,7 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
   const darfAkte = ich.praxis?.rolle !== "assistenz";
   const jetzt = new Date();
   const p = await lumiva.patienten.details({ id });
-  const [termine, doku, offen, noten, aufgaben, kiVerfuegbar, zahlung] = await Promise.all([
+  const [termine, doku, offen, noten, aufgaben, kiVerfuegbar, zahlung, praxis] = await Promise.all([
     lumiva.termine.zeitraum({
       von: new Date(jetzt.getTime() - 300 * 24 * 60 * 60_000),
       bis: new Date(jetzt.getTime() + 90 * 24 * 60 * 60_000),
@@ -60,8 +59,14 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
     lumiva.aufgaben.liste({ patientId: id }),
     darfAkte ? lumiva.ki.verfuegbar() : Promise.resolve(false),
     lumiva.zahlungen.verfuegbar(),
+    lumiva.praxis.einstellungen(),
   ]);
   const vergangen = termine.filter((t) => t.beginn < jetzt).reverse();
+  // Doku gehört zu einer geplanten oder abgeschlossenen Sitzung, die neueste zuerst.
+  const zurSitzung = termine
+    .filter((t) => t.status === "geplant" || t.status === "erledigt")
+    .reverse();
+  const letzteSitzung = zurSitzung.find((t) => t.beginn < jetzt);
   const aktiv = doku.filter((e) => !e.geloeschtAm);
   const anzahl: Record<DokuAnsicht, number> = {
     zusammenfassungen: aktiv.length,
@@ -109,8 +114,8 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
               <AktionsKnopf
                 aktion={patientStatus}
                 felder={{ id: p.id, status: "abgeschlossen" }}
-                text="Behandlung abschließen"
-                bestaetigen="Behandlung abschließen? Die Akte bleibt bis zum Ende der Aufbewahrungsfrist erhalten."
+                text="Therapie abschließen"
+                bestaetigen="Therapie abschließen? Die Akte bleibt bis zum Ende der Aufbewahrungsfrist erhalten."
               />
             ) : (
               <AktionsKnopf
@@ -123,15 +128,8 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
         )}
       </Seitenkopf>
 
-      {p.hinweise.length > 0 && (
-        <div className="hinweis-box" role="note">
-          <Zeichen name="hinweis" className="mt-0.5 size-4" />
-          <div className="flex flex-col gap-1">
-            {p.hinweise.map((h) => (
-              <span key={h.art}>{hinweisText(h)}</span>
-            ))}
-          </div>
-        </div>
+      {darfAkte && p.zuschussAntragFaellig && (
+        <ZuschussAntrag patientId={p.id} sitzungen={p.sitzungen} />
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -141,6 +139,7 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
               <h2 className="karten-titel">Dokumentation</h2>
               <Formular aktion={dokuAnlegen} knopf="Eintrag speichern" zuruecksetzen>
                 <input type="hidden" name="patientId" value={p.id} />
+                <RechnungsortWahl praxis={praxis} orte={praxis.ortAnschriften} />
                 <div className="grid gap-3 sm:grid-cols-3">
                   <label className="etikett">
                     Art
@@ -161,24 +160,20 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
                     <select
                       name="terminId"
                       className="eingabe"
-                      defaultValue={vergangen[0]?.id ?? ""}
+                      defaultValue={letzteSitzung?.id ?? ""}
                     >
                       <option value="">Keine</option>
-                      {vergangen.slice(0, 10).map((t) => (
+                      {zurSitzung.map((t) => (
                         <option key={t.id} value={t.id}>
                           {formatDatum(datumIso(t.beginn))} {uhrzeit(t.beginn)}
+                          {t.status === "geplant" ? " · geplant" : ""}
                         </option>
                       ))}
                     </select>
                   </label>
                   <Icd10Auswahl name="diagnoseIcd10" label="Diagnosen (ICD-10)" />
                 </div>
-                {kiVerfuegbar && (
-                  <KiAufnahme
-                    patientId={p.id}
-                    sitzungErlaubt={p.kiAufnahmeEinwilligungAm !== null}
-                  />
-                )}
+                {kiVerfuegbar && <KiAufnahme patientId={p.id} />}
                 <label className="etikett">
                   Eintrag
                   <textarea
@@ -321,14 +316,9 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
                 </ul>
               </Formular>
             )}
-            {/* Die ÖGK erstattet gegen die bezahlte Honorarnote, eine Note darf mehrere
-                Sitzungen enthalten; ab der 11. Sitzung braucht es eine Bewilligung
-                (https://oegk.at/psyche). */}
             <p className="text-muted text-xs">
-              Am besten nach jeder Sitzung kassieren und die Honorarnote gesammelt ausstellen, etwa
-              einmal im Monat. Spätestens nach der 10. Sitzung, weil die Kasse ab der 11. eine
-              Bewilligung verlangt. Kassierte Sitzungen stehen als bezahlt auf der Note, damit kann
-              sie gleich zur Kasse.
+              Am besten nach jeder Sitzung kassieren. Kassierte Sitzungen stehen als bezahlt auf der
+              Honorarnote.
             </p>
             {noten.length > 0 && (
               <ul className="flex flex-col divide-y divide-line border-line border-t pt-2 text-sm">
@@ -353,50 +343,6 @@ export default async function PatientAkte({ params, searchParams }: PageProps<"/
               </ul>
             )}
           </section>
-
-          {darfAkte && (
-            <section className="karte flex flex-col gap-4">
-              <h2 className="karten-titel">Kostenzuschuss und Einwilligung</h2>
-              <Formular
-                aktion={bestaetigungenSpeichern}
-                knopf="Speichern"
-                knopfKlasse="knopf-zweit"
-              >
-                <input type="hidden" name="id" value={p.id} />
-                <Feld
-                  name="aerztlicheBestaetigungAm"
-                  label="Ärztliche Bestätigung vom"
-                  typ="date"
-                  wert={p.aerztlicheBestaetigungAm}
-                />
-                <Feld
-                  name="bewilligungAm"
-                  label="Bewilligung der Kasse vom"
-                  typ="date"
-                  wert={p.bewilligungAm}
-                />
-                {kiVerfuegbar && (
-                  <Feld
-                    name="kiAufnahmeEinwilligungAm"
-                    label="Einwilligung Sitzungsaufnahme vom"
-                    typ="date"
-                    wert={p.kiAufnahmeEinwilligungAm}
-                    hinweis="Nur mit unterschriebener Einwilligung eintragen."
-                  />
-                )}
-                {kiVerfuegbar && (
-                  <a
-                    href={`/druck/einwilligung/${p.id}`}
-                    target="_blank"
-                    rel="noopener"
-                    className="verweis text-sm"
-                  >
-                    Einwilligung zum Unterschreiben drucken
-                  </a>
-                )}
-              </Formular>
-            </section>
-          )}
 
           <section className="karte flex flex-col gap-4">
             <h2 className="karten-titel">Aufgaben</h2>

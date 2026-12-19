@@ -1,5 +1,5 @@
 import { SymbolView } from "expo-symbols";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useEffect } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -383,6 +383,28 @@ export function Blatt({
   );
 }
 
+/** Kurzes Häkchen in der Bildschirmmitte nach dem Speichern, z. B. „Termin angelegt“. */
+export function Haekchen({ text, weg }: { text: string | null; weg: () => void }) {
+  const theme = useTheme();
+  useEffect(() => {
+    if (!text) return;
+    const t = setTimeout(weg, 1400);
+    return () => clearTimeout(t);
+  }, [text, weg]);
+  return (
+    <Modal transparent visible={text !== null} animationType="fade" onRequestClose={weg}>
+      <View style={styles.haekchenRahmen} pointerEvents="none" accessibilityLiveRegion="polite">
+        <View style={[styles.haekchen, { backgroundColor: theme.flaeche }]}>
+          <View style={styles.haekchenKreis}>
+            <SymbolView name={ZEICHEN.haken} size={34} tintColor="#FFFFFF" weight="bold" />
+          </View>
+          <ThemedText type="smallBold">{text}</ThemedText>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 const styles = StyleSheet.create({
   seite: { paddingHorizontal: Spacing.three, paddingBottom: Spacing.six, alignItems: "center" },
   inhalt: { width: "100%", maxWidth: MaxContentWidth, gap: Spacing.three },
@@ -410,6 +432,23 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
   },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: Spacing.two },
+  haekchenRahmen: { flex: 1, alignItems: "center", justifyContent: "center" },
+  haekchen: {
+    alignItems: "center",
+    gap: Spacing.three,
+    borderRadius: 24,
+    paddingHorizontal: Spacing.five,
+    paddingVertical: Spacing.four,
+    boxShadow: "0 12px 32px rgba(0,0,0,0.2)",
+  },
+  haekchenKreis: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#059669",
+  },
   chip: {
     minHeight: 36,
     borderWidth: 1,

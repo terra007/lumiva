@@ -1,9 +1,9 @@
 import { naechsteHonorarnoteNummer, schema } from "@lumiva/db";
 import {
   anschriftText,
-  fehlendeKostenzuschussAngaben,
   formatHonorarnoteNummer,
   type HonorarnoteInhalt,
+  rechnungsanschrift,
   terminBetragCent,
   wienDatum,
 } from "@lumiva/domain";
@@ -13,7 +13,15 @@ import { z } from "zod";
 import { honorarnotePdf } from "../pdf";
 import { patientenFilter, patientLaden } from "../sichtbarkeit";
 import { inPraxis, router, therapeutisch } from "../trpc";
-import { dec, decOpt, enc, kontaktLesen, patientName, protokollieren } from "../werkzeuge";
+import {
+  dec,
+  decOpt,
+  enc,
+  kontaktLesen,
+  patientName,
+  protokollieren,
+  therapeutAngaben,
+} from "../werkzeuge";
 import {
   bezahlteSitzungen,
   geparkteZahlungen,
@@ -68,6 +76,7 @@ async function offeneTermine(ctx: Ctx, patientId?: string, db: Ctx["db"] = ctx.d
         dauerMinuten: Math.round((termin.ende.getTime() - termin.beginn.getTime()) / 60_000),
         bezeichnung: ausfall ? "Ausfallhonorar (nicht erschienen)" : (sitzungsart ?? "Sitzung"),
         honorarCent: terminBetragCent(termin),
+        ort: termin.ort,
         /** Gleich nach der Sitzung kassiert. */
         bezahltAm: bezahlt.get(termin.id)?.am ?? null,
       };
@@ -170,7 +179,14 @@ export const honorarnotenRouter = router({
 
   // Die Honorarnote für den Kostenzuschuss enthält die Diagnose, daher nur therapeutisch.
   ausstellen: therapeutisch
-    .input(z.object({ patientId: z.uuid(), terminIds: z.array(z.uuid()).min(1).max(60) }))
+    .input(
+      z.object({
+        patientId: z.uuid(),
+        terminIds: z.array(z.uuid()).min(1).max(60),
+        /** Rechnungsadresse: Name eines Orts oder „praxis“; leer: nach dem Ort der Sitzungen. */
+        rechnungsort: z.string().trim().max(80).optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       const patient = await patientLaden(ctx, input.patientId);
       const offen = await offeneTermine(ctx, patient.id);
@@ -187,22 +203,9 @@ export const honorarnotenRouter = router({
           code: "CONFLICT",
           message: KARTE_OFFEN,
         });
-      const [[praxis], [therapeut], diagnoseIcd10] = await Promise.all([
+      const [[praxis], therapeut, diagnoseIcd10] = await Promise.all([
         ctx.db.select().from(schema.praxen).where(eq(schema.praxen.id, ctx.praxis.id)),
-        ctx.db
-          .select({
-            name: schema.user.name,
-            berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung,
-          })
-          .from(schema.user)
-          .leftJoin(
-            schema.mitgliedschaften,
-            and(
-              eq(schema.mitgliedschaften.benutzerId, schema.user.id),
-              eq(schema.mitgliedschaften.praxisId, ctx.praxis.id),
-            ),
-          )
-          .where(eq(schema.user.id, patient.therapeutId)),
+        therapeutAngaben(ctx.db, ctx.praxis.id, patient.therapeutId),
         letzteDiagnose(ctx, patient.id),
       ]);
       if (!praxis) throw new TRPCError({ code: "NOT_FOUND" });
@@ -217,15 +220,19 @@ export const honorarnotenRouter = router({
         ausstellungsdatum: heute,
         praxis: {
           name: praxis.name,
-          anschrift: anschriftText(praxis),
+          anschrift: anschriftText(
+            rechnungsanschrift({
+              praxis,
+              orte: praxis.ortAnschriften,
+              sitzungsorte: gewaehlt.map((t) => t.ort),
+              wahl: input.rechnungsort || null,
+            }),
+          ),
           telefon: praxis.telefon,
           email: praxis.email,
           iban: praxis.iban,
         },
-        therapeut: {
-          name: therapeut?.name ?? "",
-          berufsbezeichnung: therapeut?.berufsbezeichnung ?? null,
-        },
+        therapeut,
         patient: {
           vorname: dec(ctx.praxis, "patienten.vorname", patient.id, patient.vornameEnc),
           nachname: dec(ctx.praxis, "patienten.nachname", patient.id, patient.nachnameEnc),
@@ -248,13 +255,6 @@ export const honorarnotenRouter = router({
         })),
         summeCent: gewaehlt.reduce((s, t) => s + t.honorarCent, 0),
       };
-      const fehlt = fehlendeKostenzuschussAngaben({ ...entwurf, nummer: "" });
-      if (fehlt.length > 0) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: `Für den Kostenzuschuss fehlt noch: ${fehlt.join(", ")}.`,
-        });
-      }
 
       const { nummer, bezahlt } = await ctx.db.transaction(async (tx) => {
         // Patienten sperren und erneut prüfen, damit gleichzeitige Anfragen (Doppelklick)

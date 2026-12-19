@@ -644,6 +644,7 @@ export default async function Kalender({ searchParams }: PageProps<"/kalender">)
                 aktion={terminAnlegen}
                 knopf="Termin anlegen"
                 trotzKnopf="Trotzdem anlegen"
+                erfolg="Termin angelegt"
                 className="flex flex-col gap-3"
               >
                 <Auswahl

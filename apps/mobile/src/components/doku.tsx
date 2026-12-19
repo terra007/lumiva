@@ -36,7 +36,7 @@ const ANSICHT: Record<Ansicht, { titel: string; leer: string }> = {
 };
 
 const DOKU_ART: Record<Art, string> = {
-  erstgespraech: "Erstgespräch",
+  erstgespraech: "Erster Kontakt",
   verlauf: "Verlauf",
   abschluss: "Abschluss",
   notiz: "Notiz",
@@ -51,15 +51,7 @@ function anhaengen(alt: string, neu: string) {
  * Einträge lesen, bearbeiten, löschen und wiederherstellen. Nur für Therapeuten; die Assistenz
  * sieht keine Akteninhalte. Die Einträge bleiben nur im Speicher (React Query), nie auf dem Gerät.
  */
-export function Doku({
-  patientId,
-  sitzungen,
-  sitzungErlaubt,
-}: {
-  patientId: string;
-  sitzungen: Termin[];
-  sitzungErlaubt: boolean;
-}) {
+export function Doku({ patientId, sitzungen }: { patientId: string; sitzungen: Termin[] }) {
   const trpc = useTRPC();
   const liste = useQuery(trpc.doku.liste.queryOptions({ patientId }));
   // Ob die KI eingerichtet ist, ändert sich nur mit der Server-Konfiguration.
@@ -87,7 +79,6 @@ export function Doku({
         sitzungen={sitzungen}
         ersterEintrag={aktiv.length === 0}
         kiVerfuegbar={ki.data === true}
-        sitzungErlaubt={sitzungErlaubt}
       />
       <Chips
         beschriftung="Einträge"
@@ -132,13 +123,11 @@ function NeuerEintrag({
   sitzungen,
   ersterEintrag,
   kiVerfuegbar,
-  sitzungErlaubt,
 }: {
   patientId: string;
   sitzungen: Termin[];
   ersterEintrag: boolean;
   kiVerfuegbar: boolean;
-  sitzungErlaubt: boolean;
 }) {
   const trpc = useTRPC();
   const qc = useQueryClient();
@@ -146,7 +135,10 @@ function NeuerEintrag({
   // Wie in der Web-App: die letzte Sitzung vorgeschlagen, zur Wahl die letzten drei.
   // undefined: noch nicht gewählt, dann gilt die letzte Sitzung (auch wenn sie später lädt).
   const [gewaehlterTermin, setTerminId] = useState<string>();
-  const terminId = gewaehlterTermin ?? sitzungen[0]?.id ?? "";
+  const [geoeffnetUm] = useState(() => Date.now());
+  // Vorauswahl: die letzte Sitzung, die schon begonnen hat.
+  const terminId =
+    gewaehlterTermin ?? sitzungen.find((t) => t.beginn.getTime() <= geoeffnetUm)?.id ?? "";
   const [inhalt, setInhalt] = useState("");
   const [transkript, setTranskript] = useState("");
   const anlegen = useMutation(
@@ -182,9 +174,9 @@ function NeuerEintrag({
           <Chips
             beschriftung="Zur Sitzung"
             optionen={[
-              ...sitzungen.slice(0, 3).map((t) => ({
+              ...sitzungen.map((t) => ({
                 wert: t.id,
-                text: `${formatDatum(wienDatum(t.beginn))} ${uhrzeit(t.beginn)}`,
+                text: `${formatDatum(wienDatum(t.beginn))} ${uhrzeit(t.beginn)}${t.status === "geplant" ? " · geplant" : ""}`,
               })),
               { wert: "", text: "Keine" },
             ]}
@@ -193,14 +185,7 @@ function NeuerEintrag({
           />
         </>
       )}
-      {kiVerfuegbar && (
-        <Diktat
-          patientId={patientId}
-          art={art}
-          sitzungErlaubt={sitzungErlaubt}
-          fertig={entwurfUebernehmen}
-        />
-      )}
+      {kiVerfuegbar && <Diktat patientId={patientId} art={art} fertig={entwurfUebernehmen} />}
       <Eingabe
         accessibilityLabel="Eintrag"
         placeholder="Verlauf, Interventionen, Vereinbarungen …"

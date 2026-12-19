@@ -32,8 +32,8 @@ export const kiRouter = router({
       z.object({
         patientId: z.uuid(),
         art: z.enum(schema.eintragArt.enumValues),
-        /** diktat: der Therapeut spricht nach der Sitzung; sitzung: Aufnahme der ganzen Sitzung. */
-        modus: z.enum(["diktat", "sitzung"]),
+        /** Nur Diktat: der Therapeut spricht nach der Sitzung. Sitzungen werden nicht aufgenommen. */
+        modus: z.literal("diktat").default("diktat"),
         audio: z.instanceof(Uint8Array).refine((a) => a.byteLength > 0, "Aufnahme ist leer"),
         mimeType: z.string().regex(/^audio\/[\w.+-]+(;.*)?$/),
       }),
@@ -44,18 +44,11 @@ export const kiRouter = router({
         throw new TRPCError({ code: "PAYLOAD_TOO_LARGE", message: "Die Aufnahme ist zu lang." });
       }
       const patient = await patientLaden(ctx, input.patientId);
-      // Aufnahme einer Sitzung nur mit dokumentierter Einwilligung (DSGVO Art. 9 Abs. 2 lit. a).
-      if (input.modus === "sitzung" && !patient.kiAufnahmeEinwilligungAm) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: "Für die Aufnahme der Sitzung fehlt die Einwilligung des Patienten.",
-        });
-      }
       // Vor der Verarbeitung protokollieren: Auch ein fehlgeschlagener Versuch ist ein Aktenzugriff.
       await protokollieren(ctx, "ki-entwurf", "patient", patient.id, { modus: input.modus });
       return mitKi(async () => {
         const transkript = await sprache(k, input.audio, input.mimeType, HINWEIS_DOKU);
-        const entwurf = await dokuEntwurf(k, transkript, input.art, input.modus);
+        const entwurf = await dokuEntwurf(k, transkript, input.art);
         return { transkript, entwurf };
       });
     }),

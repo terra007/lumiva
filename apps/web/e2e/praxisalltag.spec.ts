@@ -15,11 +15,6 @@ test("Patientin, Sitzung, Dokumentation und Honorarnote", async ({ page }) => {
 
   await erledigteSitzung(page, patientId);
 
-  // Ohne Diagnose keine Honorarnote für den Kostenzuschuss.
-  await page.goto(`/patienten/${patientId}`);
-  await page.getByRole("button", { name: "Honorarnote ausstellen" }).click();
-  await expect(page.locator("p[role=alert]")).toContainText("Für den Kostenzuschuss fehlt noch");
-
   await dokuMitDiagnose(page, patientId);
   const nummer = await honorarnoteAusstellen(page, patientId);
   expect(nummer).toMatch(/^\d{4}-0001$/);
@@ -142,12 +137,20 @@ test("Orte, Warnung vor Überschneidung und Tag- und Monatsansicht im Kalender",
 }) => {
   await neuePraxis(page);
   await page.goto("/einstellungen");
-  await page.getByLabel("Orte, einer pro Zeile").fill("Wien\nEggendorf im Thale");
+  const orte = page.locator("section", { hasText: "Orte und Rechnungsadressen" });
+  await orte.getByLabel("Ort", { exact: true }).nth(0).fill("Wien");
+  await orte.getByLabel("Straße", { exact: true }).nth(0).fill("Heinrichsgasse 3");
+  // Zur PLZ wird der Ort nachgeschlagen; von Hand Geschriebenes bleibt beim Ändern der PLZ.
+  await orte.getByLabel("PLZ").nth(0).fill("1010");
+  await expect(orte.getByLabel("Ort laut Anschrift").nth(0)).toHaveValue("Wien");
+  await orte.getByLabel("Ort", { exact: true }).nth(1).fill("Eggendorf im Thale");
+  await orte.getByLabel("Ort laut Anschrift").nth(1).fill("Eggendorf im Thale");
+  await orte.getByLabel("PLZ").nth(1).fill("1100");
+  await expect(orte.getByLabel("Ort laut Anschrift").nth(1)).toHaveValue("Eggendorf im Thale");
+  await orte.getByLabel("PLZ").nth(1).fill("2031");
+  await orte.getByLabel("Straße", { exact: true }).nth(1).fill("Hauptstraße 1");
   const gespeichert = page.waitForResponse((r) => r.request().method() === "POST");
-  await page
-    .locator("section", { hasText: "Orte für Termine" })
-    .getByRole("button", { name: "Speichern" })
-    .click();
+  await orte.getByRole("button", { name: "Speichern" }).click();
   await gespeichert;
 
   await patientAnlegen(page, "Clara", "Moser");
@@ -157,6 +160,7 @@ test("Orte, Warnung vor Überschneidung und Tag- und Monatsansicht im Kalender",
   await expect(formular.getByLabel("Ort")).toHaveAttribute("required", "");
   await formular.getByLabel("Ort").selectOption("Eggendorf im Thale");
   await formular.getByRole("button", { name: "Termin anlegen" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Termin angelegt" })).toBeVisible();
   await expect(page.getByRole("link", { name: /10:00 Clara Moser Ort: Eggendorf/ })).toBeVisible();
 
   // Eine halbe Stunde später überschneidet sich: erst Warnung, dann „Trotzdem anlegen“.

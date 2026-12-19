@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anschriftText, anschriftZerlegen } from "./index";
+import { anschriftText, anschriftZerlegen, rechnungsanschrift } from "./index";
 
 describe("anschriftZerlegen", () => {
   it("trennt Straße, PLZ und Ort", () => {
@@ -42,5 +42,34 @@ describe("anschriftText", () => {
     );
     expect(anschriftText({ strasse: "", plz: "1010", ort: "Wien" })).toBe("1010 Wien");
     expect(anschriftText({ strasse: "", plz: "", ort: "" })).toBe("");
+  });
+});
+
+describe("Rechnungsadresse je Ort", () => {
+  const praxis = { strasse: "Ring 1", plz: "1010", ort: "Wien" };
+  const orte = {
+    Wien: { strasse: "Heinrichsgasse 3", plz: "1010", ort: "Wien" },
+    Eggendorf: { strasse: "Hauptstraße 1", plz: "2054", ort: "Eggendorf im Thale" },
+    Halb: { strasse: "Gasse 1", plz: "", ort: "" },
+  };
+  it("nimmt den Ort der (letzten) Sitzung, sonst die Praxis", () => {
+    expect(rechnungsanschrift({ praxis, orte, sitzungsorte: ["Eggendorf"] })).toBe(orte.Eggendorf);
+    expect(rechnungsanschrift({ praxis, orte, sitzungsorte: ["Eggendorf", "Wien"] })).toBe(
+      orte.Wien,
+    );
+    expect(rechnungsanschrift({ praxis, orte, sitzungsorte: ["Wien", "Halb", null] })).toBe(
+      orte.Wien,
+    );
+    expect(rechnungsanschrift({ praxis, orte, sitzungsorte: [null] })).toBe(praxis);
+    expect(rechnungsanschrift({ praxis, orte: {}, sitzungsorte: ["Wien"] })).toBe(praxis);
+  });
+  it("lässt die Wahl von Hand gelten", () => {
+    expect(rechnungsanschrift({ praxis, orte, sitzungsorte: ["Wien"], wahl: "praxis" })).toBe(
+      praxis,
+    );
+    expect(rechnungsanschrift({ praxis, orte, sitzungsorte: ["Wien"], wahl: "Eggendorf" })).toBe(
+      orte.Eggendorf,
+    );
+    expect(rechnungsanschrift({ praxis, orte, sitzungsorte: ["Wien"], wahl: "Halb" })).toBe(praxis);
   });
 });
