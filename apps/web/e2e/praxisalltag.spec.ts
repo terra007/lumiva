@@ -149,6 +149,28 @@ test("Klick ins Kalenderraster schlägt Tag und Uhrzeit für den neuen Termin vo
   await expect(page.getByRole("link", { name: /14:30 Clara Moser/ })).toBeVisible();
 });
 
+test("Serie alle zwei Wochen bis zu einem Tag, Feiertag ausgelassen", async ({ page }) => {
+  await neuePraxis(page);
+  await patientAnlegen(page, "Clara", "Moser");
+  await page.goto("/kalender?am=2026-11-23&datum=2026-11-24&uhrzeit=09:00");
+  const formular = page.locator("#neuer-termin");
+  // Einmalig zeigt keine Felder für das Ende.
+  await expect(formular.getByLabel("Anzahl der Termine")).toHaveCount(0);
+  await formular.getByLabel("Wiederholen").selectOption({ label: "Alle 2 Wochen" });
+  await expect(formular.getByLabel("Anzahl der Termine")).toHaveValue("10");
+  await formular.getByRole("radio", { name: /am/ }).check();
+  await formular.getByLabel("Letzter möglicher Tag").fill("2027-01-19");
+  await expect(formular.getByLabel("Feiertage und eigene Abwesenheiten auslassen")).toBeChecked();
+  await formular.getByRole("button", { name: "Termin anlegen" }).click();
+  await expect(formular.getByRole("status").filter({ hasText: "Ausgelassen" })).toHaveText(
+    "4 Termine angelegt. Ausgelassen: 08.12.2026 (Mariä Empfängnis).",
+  );
+  await page.goto("/kalender?am=2026-12-21");
+  await expect(page.getByRole("link", { name: /09:00 Clara Moser/ })).toBeVisible();
+  await page.goto("/kalender?am=2026-12-07");
+  await expect(page.getByRole("link", { name: /09:00 Clara Moser/ })).toHaveCount(0);
+});
+
 test("Orte, Warnung vor Überschneidung und Tag- und Monatsansicht im Kalender", async ({
   page,
 }) => {

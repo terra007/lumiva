@@ -8,7 +8,13 @@ import { ZodError } from "zod";
 import { api } from "./lumiva";
 
 /** `warnung`: nichts gespeichert, das Formular bietet „Trotzdem …“ an (sendet trotz=ja). */
-export type Ergebnis = { ok?: boolean; fehler?: string; warnung?: string } | null;
+export type Ergebnis = {
+  ok?: boolean;
+  fehler?: string;
+  warnung?: string;
+  /** Nach Erfolg: Hinweis unter dem Formular, z. B. ausgelassene Tage einer Serie. */
+  hinweis?: string;
+} | null;
 
 const FELDNAMEN: Record<string, string> = {
   vorname: "Vorname",
@@ -54,6 +60,7 @@ function fehlertext(e: unknown): string | null {
 async function ausfuehren<T>(
   fn: () => Promise<T>,
   warnung?: (ergebnis: T) => string | undefined,
+  hinweis?: (ergebnis: T) => string | undefined,
 ): Promise<Ergebnis> {
   let ergebnis: T;
   try {
@@ -67,7 +74,7 @@ async function ausfuehren<T>(
   const text = warnung?.(ergebnis);
   if (text) return { warnung: text };
   revalidatePath("/", "layout");
-  return { ok: true };
+  return { ok: true, hinweis: hinweis?.(ergebnis) };
 }
 
 const s = (d: FormData, k: string) => String(d.get(k) ?? "").trim();
@@ -200,28 +207,44 @@ function ueberschneidungsText(termine: Zeitraum[]): string {
  * Speichert mit Prüfung auf Überschneidungen. Gibt es welche, wird nichts gespeichert und das
  * Formular warnt; „Trotzdem …“ sendet trotz=ja und speichert ohne Prüfung.
  */
-function mitUeberschneidungsPruefung(
+function mitUeberschneidungsPruefung<T extends { ueberschneidungen: Zeitraum[] }>(
   d: FormData,
-  fn: (pruefen: boolean) => Promise<{ ueberschneidungen: Zeitraum[] }>,
+  fn: (pruefen: boolean) => Promise<T>,
+  hinweis?: (ergebnis: T) => string | undefined,
 ): Promise<Ergebnis> {
   return ausfuehren(
     () => fn(s(d, "trotz") !== "ja"),
     ({ ueberschneidungen }) =>
       ueberschneidungen.length > 0 ? ueberschneidungsText(ueberschneidungen) : undefined,
+    hinweis,
   );
 }
 
 export async function terminAnlegen(_: Ergebnis, d: FormData): Promise<Ergebnis> {
   if (!s(d, "datum") || !s(d, "uhrzeit")) return { fehler: "Bitte Datum und Uhrzeit angeben." };
-  return mitUeberschneidungsPruefung(d, async (pruefen) =>
-    (await api()).termine.anlegen({
-      patientId: s(d, "patientId"),
-      sitzungsartId: s(d, "sitzungsartId"),
-      beginn: wienZuDate(s(d, "datum"), s(d, "uhrzeit")),
-      anzahl: Number(s(d, "anzahl") || "1"),
-      ort: optional(d, "ort"),
-      pruefen,
-    }),
+  // Abstand 0 = einmalig; sonst endet die Serie nach „anzahl“ Terminen oder am Tag „bis“.
+  const abstand = Number(s(d, "abstand") || "0");
+  const bisDatum = abstand > 0 && s(d, "ende") === "bis" ? optional(d, "bis") : undefined;
+  return mitUeberschneidungsPruefung(
+    d,
+    async (pruefen) =>
+      (await api()).termine.anlegen({
+        patientId: s(d, "patientId"),
+        sitzungsartId: s(d, "sitzungsartId"),
+        beginn: wienZuDate(s(d, "datum"), s(d, "uhrzeit")),
+        anzahl: abstand > 0 && !bisDatum ? Number(s(d, "anzahl") || "1") : 1,
+        abstandWochen: Math.max(abstand, 1),
+        bis: bisDatum,
+        auslassen: s(d, "auslassen") === "ja",
+        ort: optional(d, "ort"),
+        pruefen,
+      }),
+    ({ anzahl, ausgelassen }) =>
+      ausgelassen.length > 0
+        ? `${anzahl} Termine angelegt. Ausgelassen: ${ausgelassen
+            .map((a) => `${formatDatum(a.datum)} (${a.grund})`)
+            .join(", ")}.`
+        : undefined,
   );
 }
 

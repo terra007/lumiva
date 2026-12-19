@@ -1,5 +1,6 @@
 import { type Datenbank, datenbankVerbinden, schema } from "@lumiva/db";
 import { entschluesseln, neuerSchluessel } from "@lumiva/db/crypto";
+import { wienDatum } from "@lumiva/domain";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createCaller } from "./index";
@@ -184,6 +185,8 @@ describe("LUMIVA-API", () => {
       sitzungsartId: einzel?.id ?? "",
       beginn: new Date("2026-10-19T08:00:00Z"), // 10:00 Sommerzeit
       anzahl: 2,
+      // Der 26.10. ist Nationalfeiertag; hier geht es um die Uhrzeit.
+      auslassen: false,
     });
     const serie = await api.termine.zeitraum({
       von: new Date("2026-10-19"),
@@ -193,6 +196,39 @@ describe("LUMIVA-API", () => {
       "2026-10-19T08:00:00.000Z",
       "2026-10-26T09:00:00.000Z", // weiterhin 10:00, jetzt Winterzeit
     ]);
+
+    // Alle zwei Wochen bis zu einem Enddatum; Feiertag (8.12.) und eigene Abwesenheit fallen weg.
+    await api.abwesenheiten.anlegen({ von: "2027-01-04", bis: "2027-01-08", art: "urlaub" });
+    const zweiwoechig = await api.termine.anlegen({
+      patientId,
+      sitzungsartId: einzel?.id ?? "",
+      beginn: new Date("2026-11-24T08:00:00Z"),
+      abstandWochen: 2,
+      bis: "2027-01-19",
+    });
+    expect(zweiwoechig).toMatchObject({
+      anzahl: 3,
+      ausgelassen: [
+        { datum: "2026-12-08", grund: "Mariä Empfängnis" },
+        { datum: "2027-01-05", grund: "Abwesenheit" },
+      ],
+    });
+    const tage = (
+      await api.termine.zeitraum({
+        von: new Date("2026-11-20"),
+        bis: new Date("2027-01-20"),
+        patientId,
+      })
+    ).map((t) => wienDatum(t.beginn));
+    expect(tage).toEqual(["2026-11-24", "2026-12-22", "2027-01-19"]);
+    await expect(
+      api.termine.anlegen({
+        patientId,
+        sitzungsartId: einzel?.id ?? "",
+        beginn: new Date("2026-11-24T08:00:00Z"),
+        bis: "2026-11-01",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
     const uebersicht = await api.uebersicht.heute();
     expect(uebersicht.aktivePatienten).toBe(1);
@@ -249,7 +285,10 @@ describe("LUMIVA-API", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
     // Art und Notiz liegen nur verschlüsselt in der Datenbank.
-    const [roh] = await db.select().from(schema.abwesenheiten);
+    const [roh] = await db
+      .select()
+      .from(schema.abwesenheiten)
+      .where(eq(schema.abwesenheiten.id, id));
     expect(roh?.artEnc).not.toContain("krankenstand");
     expect(roh?.notizEnc).not.toContain("Reha");
 

@@ -2,7 +2,8 @@ import { schema } from "@lumiva/db";
 import {
   formatHonorarnoteNummer,
   kassierbar,
-  tageAddieren,
+  SERIE_MAX_TERMINE,
+  serienTage,
   terminBetragCent,
   ueberschneidungen,
   wienDatum,
@@ -213,8 +214,14 @@ export const termineRouter = router({
         patientId: z.uuid(),
         sitzungsartId: z.uuid(),
         beginn: z.date(),
-        /** 1 = Einzeltermin, sonst wöchentliche Serie mit so vielen Terminen. */
-        anzahl: z.number().int().min(1).max(52).default(1),
+        /** 1 = Einzeltermin, sonst Serie mit so vielen Terminen (ohne `bis`). */
+        anzahl: z.number().int().min(1).max(SERIE_MAX_TERMINE).default(1),
+        /** Serie: alle so viele Wochen. */
+        abstandWochen: z.number().int().min(1).max(4).default(1),
+        /** Serie bis einschließlich zu diesem Tag statt nach `anzahl` Terminen. */
+        bis: z.iso.date().optional(),
+        /** Serie: Feiertage und eigene Abwesenheiten des Therapeuten auslassen. */
+        auslassen: z.boolean().default(true),
         ort: ortEingabe,
         /** Vorher auf Überschneidungen prüfen und dann nichts anlegen, sondern sie melden. */
         pruefen: z.boolean().default(false),
@@ -235,12 +242,43 @@ export const termineRouter = router({
         ortPruefen(ctx, input.ort),
       ]);
       if (!art) throw new TRPCError({ code: "NOT_FOUND", message: "Sitzungsart nicht gefunden." });
-      const serieId = input.anzahl > 1 ? crypto.randomUUID() : null;
-      // Wöchentlich nach Wiener Kalender, damit die Uhrzeit über die Zeitumstellung gleich bleibt.
+      // Nach Wiener Kalender, damit die Uhrzeit über die Zeitumstellung gleich bleibt.
       const startDatum = wienDatum(input.beginn);
       const startZeit = wienZeit(input.beginn);
-      const werte = Array.from({ length: input.anzahl }, (_, i) => {
-        const beginn = wienZuDate(tageAddieren(startDatum, i * 7), startZeit);
+      const ende = input.bis ? { bis: input.bis } : { anzahl: input.anzahl };
+      if (input.bis && input.bis < startDatum)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Das Enddatum liegt vor dem ersten Termin.",
+        });
+      const serie = input.bis !== undefined || input.anzahl > 1;
+      const abwesenheiten =
+        serie && input.auslassen
+          ? (
+              await ctx.db
+                .select({ von: schema.abwesenheiten.von, bis: schema.abwesenheiten.bis })
+                .from(schema.abwesenheiten)
+                .where(
+                  and(
+                    eq(schema.abwesenheiten.praxisId, ctx.praxis.id),
+                    eq(schema.abwesenheiten.benutzerId, patient.therapeutId),
+                    gte(schema.abwesenheiten.bis, startDatum),
+                  ),
+                )
+            ).map((a) => ({ ...a, grund: "Abwesenheit" }))
+          : [];
+      const { tage, ausgelassen } = serie
+        ? serienTage({
+            start: startDatum,
+            abstandWochen: input.abstandWochen,
+            ende,
+            auslassen: input.auslassen,
+            abwesenheiten,
+          })
+        : { tage: [startDatum], ausgelassen: [] };
+      const serieId = tage.length > 1 ? crypto.randomUUID() : null;
+      const werte = tage.map((tag) => {
+        const beginn = wienZuDate(tag, startZeit);
         return {
           praxisId: ctx.praxis.id,
           patientId: patient.id,
@@ -255,16 +293,16 @@ export const termineRouter = router({
       });
       if (input.pruefen) {
         const ueberschneidungen = await ueberschneidendeTermine(ctx, patient.therapeutId, werte);
-        if (ueberschneidungen.length > 0) return { anzahl: 0, ueberschneidungen };
+        if (ueberschneidungen.length > 0) return { anzahl: 0, ueberschneidungen, ausgelassen };
       }
       const angelegt = await ctx.db
         .insert(schema.termine)
         .values(werte)
         .returning({ id: schema.termine.id });
       await protokollieren(ctx, "angelegt", "termin", angelegt[0]?.id ?? null, {
-        anzahl: input.anzahl,
+        anzahl: angelegt.length,
       });
-      return { anzahl: angelegt.length, ueberschneidungen: [] };
+      return { anzahl: angelegt.length, ueberschneidungen: [], ausgelassen };
     }),
 
   status: inPraxis
