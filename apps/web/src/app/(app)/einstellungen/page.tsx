@@ -1,4 +1,11 @@
-import { AktionsKnopf, AnschriftFelder, Auswahl, Feld, Formular } from "@/components/formular";
+import {
+  AktionsKnopf,
+  AnschriftFelder,
+  Auswahl,
+  Feld,
+  Formular,
+  PlzOrtFelder,
+} from "@/components/formular";
 import { Seitenkopf } from "@/components/seitenkopf";
 import {
   kasseSpeichern,
@@ -51,23 +58,38 @@ export default async function Einstellungen() {
         </Formular>
       </section>
       <section className="karte flex flex-col gap-4">
-        <h2 className="karten-titel">Orte für Termine</h2>
+        <h2 className="karten-titel">Orte und Rechnungsadressen</h2>
         <p className="text-muted text-sm">
           Wenn du an mehreren Orten arbeitest: Beim Termin wählst du dann den Ort, im Kalender zeigt
-          ihn ein kleines Symbol.
+          ihn ein kleines Symbol. Mit Anschrift steht sie als Rechnungsadresse auf der Honorarnote,
+          wenn die Sitzungen dort stattfanden; sonst die Anschrift der Praxis. Leere Zeilen werden
+          ignoriert.
         </p>
         <Formular aktion={orteSpeichern} knopf="Speichern">
-          <fieldset disabled={!inhaber}>
-            <label className="etikett">
-              Orte, einer pro Zeile
-              <textarea
-                name="orte"
-                rows={3}
-                defaultValue={e.terminOrte.join("\n")}
-                placeholder={"Wien\nEggendorf im Thale"}
-                className="eingabe"
-              />
-            </label>
+          <fieldset disabled={!inhaber} className="flex flex-col gap-4">
+            {/* Bestehende Orte und zwei leere Zeilen für neue. */}
+            {[...e.terminOrte, "", ""]
+              .slice(0, Math.max(e.terminOrte.length + 1, 2))
+              .map((name, i) => {
+                const a = e.ortAnschriften[name];
+                return (
+                  <div
+                    // biome-ignore lint/suspicious/noArrayIndexKey: feste Reihenfolge der Zeilen
+                    key={i}
+                    className="grid gap-2 rounded-xl border border-line p-3 sm:grid-cols-[10rem_1fr_5rem_1fr]"
+                  >
+                    <Feld name="ortName" label="Ort" wert={name} />
+                    <Feld name="ortStrasse" label="Straße" wert={a?.strasse ?? ""} />
+                    <PlzOrtFelder
+                      className="contents"
+                      namen={{ plz: "ortPlz", ort: "ortOrt" }}
+                      ortLabel="Ort laut Anschrift"
+                      plz={a?.plz}
+                      ort={a?.ort}
+                    />
+                  </div>
+                );
+              })}
           </fieldset>
         </Formular>
       </section>

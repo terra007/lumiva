@@ -74,7 +74,7 @@ describe("KI-Doku", () => {
     expect(await (await api()).ki.verfuegbar()).toBe(false);
   });
 
-  it("macht aus einem Diktat einen Entwurf, Sitzungen nur mit Einwilligung", async () => {
+  it("macht aus einem Diktat einen Entwurf, ganze Sitzungen nicht", async () => {
     vi.stubEnv("LUMIVA_KI_TRANSKRIPTION_URL", `${basis}/v1/`);
     vi.stubEnv("LUMIVA_KI_SPRACHMODELL_URL", basis);
     vi.stubEnv("LUMIVA_KI_SPRACHMODELL", "");
@@ -107,18 +107,10 @@ describe("KI-Doku", () => {
     expect(chat.options.temperature).toBe(0);
     expect(chat.messages[1].content).toContain("Thema heute war Schlaf.");
 
-    await expect(lumiva.ki.entwurf({ ...eingabe, modus: "sitzung" })).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
-    });
-    await lumiva.patienten.bestaetigungen({
-      id: patientId,
-      aerztlicheBestaetigungAm: null,
-      bewilligungAm: null,
-      kiAufnahmeEinwilligungAm: "2026-11-07",
-    });
-    expect((await lumiva.ki.entwurf({ ...eingabe, modus: "sitzung" })).entwurf).toBe(
-      "Thema:\n- Schlaf",
-    );
+    // Ganze Sitzungen werden nicht aufgenommen, nur Diktate.
+    await expect(
+      lumiva.ki.entwurf({ ...eingabe, modus: "sitzung" as "diktat" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("nimmt das Transkript, wenn das Modell nur einen leeren Entwurf liefert", async () => {

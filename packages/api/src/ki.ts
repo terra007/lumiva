@@ -126,17 +126,13 @@ export async function transkribieren(
 }
 
 const ART_TEXT: Record<DokuArt, string> = {
-  erstgespraech: "Erstgespräch",
+  erstgespraech: "Erster Kontakt",
   verlauf: "Verlaufseintrag",
   abschluss: "Abschlussbericht",
   notiz: "Notiz",
 };
 
-const QUELLE = {
-  diktat: "Die Quelle ist ihr eigenes Diktat nach der Sitzung.",
-  sitzung:
-    "Die Quelle ist das Transkript der ganzen Sitzung ohne Sprecherkennzeichnung. Zitiere nicht wörtlich.",
-} as const;
+const QUELLE = "Die Quelle ist ihr eigenes Diktat nach der Sitzung.";
 
 const ANWEISUNG = `Du hilfst einer Psychotherapeutin in Österreich bei der Dokumentation (§ 18 PThG 2024).
 Fasse die Quelle wirklich zusammen: Verdichte sie auf das Wesentliche, sachlich und knapp auf Deutsch.
@@ -199,11 +195,10 @@ export async function dokuEntwurf(
   k: KiKonfiguration,
   transkript: string,
   art: DokuArt,
-  modus: keyof typeof QUELLE,
 ): Promise<string> {
-  // Mit der Voreinstellung (2k bis 4k Token) würde ein Sitzungstranskript stillschweigend gekürzt.
+  // Mit der Voreinstellung (2k bis 4k Token) würde ein langes Diktat stillschweigend gekürzt.
   const entwurf = await chat(k, {
-    system: `${ANWEISUNG}\n${QUELLE[modus]}`,
+    system: `${ANWEISUNG}\n${QUELLE}`,
     user: `Art des Eintrags: ${ART_TEXT[art]}\n\nQuelle:\n${transkript}`,
     numCtx: 32_768,
   });

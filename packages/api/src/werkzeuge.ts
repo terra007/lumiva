@@ -1,10 +1,33 @@
 import { schema } from "@lumiva/db";
 import { entschluesseln, verschluesseln } from "@lumiva/db/crypto";
 import { type Anschrift, anschriftZerlegen, LEERE_ANSCHRIFT } from "@lumiva/domain";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Kontext, PraxisZugang } from "./trpc";
 
 /** Orte, an denen die Praxis Termine hat (Einstellungen). */
+/** Name und Berufsbezeichnung des Therapeuten, wie sie auf Honorarnote und Antrag stehen. */
+export async function therapeutAngaben(
+  db: Kontext["db"],
+  praxisId: string,
+  therapeutId: string,
+): Promise<{ name: string; berufsbezeichnung: string | null }> {
+  const [t] = await db
+    .select({
+      name: schema.user.name,
+      berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung,
+    })
+    .from(schema.user)
+    .leftJoin(
+      schema.mitgliedschaften,
+      and(
+        eq(schema.mitgliedschaften.benutzerId, schema.user.id),
+        eq(schema.mitgliedschaften.praxisId, praxisId),
+      ),
+    )
+    .where(eq(schema.user.id, therapeutId));
+  return { name: t?.name ?? "", berufsbezeichnung: t?.berufsbezeichnung ?? null };
+}
+
 export async function praxisOrte(db: Kontext["db"], praxisId: string): Promise<string[]> {
   const [praxis] = await db
     .select({ terminOrte: schema.praxen.terminOrte })

@@ -8,34 +8,26 @@ import { dauer, kiHochladen, useAufnahme } from "@/lib/aufnahme";
  * Der Entwurf landet im Feld „inhalt“ des umgebenden Formulars und wird erst mit
  * „Eintrag speichern“ gespeichert. Die Aufnahme verlässt den Browser nur zum eigenen Server.
  */
-export function KiAufnahme({
-  patientId,
-  sitzungErlaubt,
-}: {
-  patientId: string;
-  sitzungErlaubt: boolean;
-}) {
+export function KiAufnahme({ patientId }: { patientId: string }) {
   const aufnahme = useAufnahme();
   const [verarbeitung, setVerarbeitung] = useState(false);
-  const [modus, setModus] = useState<"diktat" | "sitzung">("diktat");
   const [fehler, setFehler] = useState<string | null>(null);
   const [transkriptSichtbar, setTranskriptSichtbar] = useState(false);
   const wurzel = useRef<HTMLDivElement>(null);
   const zustand = aufnahme.laeuft ? "aufnahme" : verarbeitung ? "verarbeitung" : "bereit";
 
-  async function starten(neuerModus: "diktat" | "sitzung") {
+  async function starten() {
     setFehler(null);
-    setModus(neuerModus);
-    setFehler(await aufnahme.starten((audio) => void senden(audio, neuerModus)));
+    setFehler(await aufnahme.starten((audio) => void senden(audio)));
   }
 
-  async function senden(audio: Blob, gesendeterModus: "diktat" | "sitzung") {
+  async function senden(audio: Blob) {
     setVerarbeitung(true);
     const form = wurzel.current?.closest("form");
     const daten = new FormData();
     daten.set("audio", audio);
     daten.set("patientId", patientId);
-    daten.set("modus", gesendeterModus);
+    daten.set("modus", "diktat");
     daten.set(
       "art",
       String(form?.querySelector<HTMLSelectElement>("[name=art]")?.value ?? "verlauf"),
@@ -73,26 +65,15 @@ export function KiAufnahme({
     >
       <div className="flex flex-wrap items-center gap-2">
         {zustand === "bereit" && (
-          <>
-            <button type="button" className="knopf-zweit" onClick={() => starten("diktat")}>
-              Diktat aufnehmen
-            </button>
-            <button
-              type="button"
-              className="knopf-zweit"
-              onClick={() => starten("sitzung")}
-              disabled={!sitzungErlaubt}
-              title={sitzungErlaubt ? undefined : "Zuerst die Einwilligung des Patienten eintragen"}
-            >
-              Sitzung aufnehmen
-            </button>
-          </>
+          <button type="button" className="knopf-zweit" onClick={() => starten()}>
+            Diktat aufnehmen
+          </button>
         )}
         {zustand === "aufnahme" && (
           <>
             <span className="flex items-center gap-2 font-medium text-sm">
               <span className="size-2.5 animate-pulse rounded-full bg-red-600" aria-hidden />
-              {modus === "diktat" ? "Diktat" : "Sitzung"} läuft · {dauer(aufnahme.sekunden)}
+              Diktat läuft · {dauer(aufnahme.sekunden)}
             </span>
             <button type="button" className="knopf" onClick={aufnahme.beenden}>
               Beenden und Entwurf erstellen
@@ -108,8 +89,6 @@ export function KiAufnahme({
       <p className="text-muted text-xs">
         KI auf deinem eigenen Server. Die Aufnahme wird nicht gespeichert, nur dein geprüfter
         Eintrag und das Transkript, wenn du es nicht leerst.
-        {!sitzungErlaubt &&
-          " Sitzungen aufnehmen geht erst mit eingetragener Einwilligung (unter „Kostenzuschuss und Einwilligung“)."}
       </p>
       <FehlerHinweis text={fehler} />
       <label className={transkriptSichtbar ? "etikett" : "hidden"}>

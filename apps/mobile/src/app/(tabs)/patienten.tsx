@@ -15,7 +15,7 @@ import {
   Zeichen,
 } from "@/components/ui";
 import { Spacing } from "@/constants/theme";
-import { fehlerText, hinweisText, TRAEGER } from "@/lib/format";
+import { fehlerText, TRAEGER } from "@/lib/format";
 import { useTRPC } from "@/lib/trpc";
 
 export default function Patienten() {
@@ -72,9 +72,9 @@ export default function Patienten() {
                         {TRAEGER[p.versicherungstraeger]} · {p.sitzungen}{" "}
                         {p.sitzungen === 1 ? "Sitzung" : "Sitzungen"}
                       </ThemedText>
-                      {p.hinweise.map((h) => (
-                        <Abzeichen key={h.art} text={hinweisText(h)} art="hinweis" />
-                      ))}
+                      {p.zuschussAntragFaellig && (
+                        <Abzeichen text="Zuschussantrag stellen" art="hinweis" />
+                      )}
                     </View>
                     <Zeichen name="rechts" farbe="textSecondary" />
                   </View>

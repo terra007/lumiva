@@ -128,7 +128,7 @@ export default async function Kennzahlen({ searchParams }: PageProps<"/kennzahle
 
       <Abschnitt titel="Patienten im Zeitraum">
         <Kennzahl titel="Neu aufgenommen" wert={String(k.patienten.neu)} href="/patienten" />
-        <Kennzahl titel="Behandlung beendet" wert={String(k.patienten.abgeschlossen)} />
+        <Kennzahl titel="Therapie abgeschlossen" wert={String(k.patienten.abgeschlossen)} />
       </Abschnitt>
 
       <section className="karte flex flex-col gap-4">

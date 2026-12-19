@@ -71,6 +71,14 @@ export const praxen = pgTable("praxen", {
   iban: text(),
   /** Orte, an denen die Praxis Termine hat, z. B. zwei Standorte. Leer: keine Auswahl beim Termin. */
   terminOrte: text().array().notNull().default([]),
+  /**
+   * Rechnungsadresse je Ort (Name aus terminOrte), z. B. zwei Standorte mit eigener Anschrift.
+   * Steht auf der Honorarnote, wenn die Sitzungen dort stattfanden; sonst die Praxisanschrift.
+   */
+  ortAnschriften: jsonb()
+    .$type<Record<string, { strasse: string; plz: string; ort: string }>>()
+    .notNull()
+    .default({}),
   /** Datenschlüssel der Praxis, verschlüsselt mit dem Hauptschlüssel des Servers. */
   datenschluesselEnc: text().notNull(),
   erstelltAm: erstelltAm(),
@@ -108,10 +116,8 @@ export const patienten = pgTable(
     kontaktEnc: text(),
     versicherungstraeger: versicherungstraeger().notNull(),
     status: patientStatus().notNull().default("aktiv"),
-    aerztlicheBestaetigungAm: date(),
-    bewilligungAm: date(),
-    /** Schriftliche Einwilligung zur Aufnahme von Sitzungen für die KI-Doku (DSGVO Art. 9 Abs. 2 lit. a). */
-    kiAufnahmeEinwilligungAm: date(),
+    /** Antrag auf Zuschuss zur Psychotherapie gestellt am; danach keine Erinnerung mehr. */
+    zuschussAntragAm: date(),
     behandlungsende: date(),
     /** Ab diesem Tag darf die Akte gelöscht werden (Aufbewahrungsfrist). */
     loeschbarAb: date(),

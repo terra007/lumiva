@@ -1,0 +1,1 @@
+ALTER TABLE "patienten" ADD COLUMN "zuschuss_antrag_am" date;

@@ -13,21 +13,6 @@ export const STATUS: Record<string, string> = {
 
 export const TRAEGER = TRAEGER_NAME;
 
-export function hinweisText(h: { art: string; verbleibendeSitzungen?: number }): string {
-  switch (h.art) {
-    case "aerztliche-bestaetigung-fehlt":
-      return "Ärztliche Bestätigung fehlt";
-    case "bewilligung-fehlt":
-      return "Bewilligung der Kasse fehlt";
-    case "bewilligung-bald-noetig":
-      return `Bewilligung in ${h.verbleibendeSitzungen} Sitzung(en) nötig`;
-    case "regeln-selbst-pruefen":
-      return "Kostenzuschuss-Regeln selbst prüfen";
-    default:
-      return h.art;
-  }
-}
-
 /** Verständliche Meldung für Fehler der API. */
 export function fehlerText(e: unknown): string {
   const code = (e as { data?: { code?: string } })?.data?.code;

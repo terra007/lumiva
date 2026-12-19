@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Seitenkopf } from "@/components/seitenkopf";
 import { Zeichen } from "@/components/zeichen";
-import { formatDatum, hinweisText, TRAEGER } from "@/lib/format";
+import { formatDatum, TRAEGER } from "@/lib/format";
 import { initialen } from "@/lib/initialen";
 import { praxisApi } from "@/server/lumiva";
 
@@ -94,17 +94,8 @@ export default async function Patienten({ searchParams }: PageProps<"/patienten"
                       {TRAEGER[p.versicherungstraeger]} · {p.sitzungen}{" "}
                       {p.sitzungen === 1 ? "Sitzung" : "Sitzungen"}
                     </span>
-                    {p.hinweise.length > 0 && (
-                      <span className="flex flex-wrap gap-1">
-                        {p.hinweise.map((h) => (
-                          <span
-                            key={h.art}
-                            className={`${HINWEIS_KLASSE} whitespace-normal rounded-md`}
-                          >
-                            {hinweisText(h)}
-                          </span>
-                        ))}
-                      </span>
+                    {p.zuschussAntragFaellig && (
+                      <span className={`${HINWEIS_KLASSE} self-start`}>Zuschussantrag stellen</span>
                     )}
                   </span>
                   <Zeichen name="rechts" className="size-4 text-muted" />
@@ -139,13 +130,9 @@ export default async function Patienten({ searchParams }: PageProps<"/patienten"
                     <td className="px-5 py-3">{TRAEGER[p.versicherungstraeger]}</td>
                     <td className="px-5 py-3 text-right tabular-nums">{p.sitzungen}</td>
                     <td className="px-5 py-3">
-                      <span className="flex flex-wrap gap-1">
-                        {p.hinweise.map((h) => (
-                          <span key={h.art} className={HINWEIS_KLASSE}>
-                            {hinweisText(h)}
-                          </span>
-                        ))}
-                      </span>
+                      {p.zuschussAntragFaellig && (
+                        <span className={HINWEIS_KLASSE}>Zuschussantrag stellen</span>
+                      )}
                     </td>
                   </tr>
                 ))}

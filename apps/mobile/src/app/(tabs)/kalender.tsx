@@ -9,7 +9,7 @@ import {
 } from "@lumiva/domain";
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { NeuerTermin, type Vorschlag } from "@/components/neuer-termin";
 import { TerminBlatt } from "@/components/termin-blatt";
@@ -18,6 +18,7 @@ import {
   abzeichenFarben,
   Chips,
   Fehler,
+  Haekchen,
   Karte,
   Knopf,
   Laden,
@@ -66,6 +67,8 @@ export default function Kalender() {
   const [tag, setTag] = useState(heute);
   const [gewaehltId, setGewaehltId] = useState<string | null>(null);
   const [neu, setNeu] = useState<Vorschlag | null>(null);
+  const [bestaetigt, setBestaetigt] = useState<string | null>(null);
+  const verbergen = useCallback(() => setBestaetigt(null), []);
   const woche = wochenBeginn(tag);
   const tage = Array.from({ length: 7 }, (_, i) => tageAddieren(woche, i));
 
@@ -173,9 +176,13 @@ export default function Kalender() {
         vorschlag={neu}
         schliessen={(angelegtAm) => {
           setNeu(null);
-          if (angelegtAm) setTag(angelegtAm);
+          if (angelegtAm) {
+            setTag(angelegtAm);
+            setBestaetigt("Termin angelegt");
+          }
         }}
       />
+      <Haekchen text={bestaetigt} weg={verbergen} />
     </Seite>
   );
 }

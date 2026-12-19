@@ -1,0 +1,1 @@
+ALTER TABLE "praxen" ADD COLUMN "ort_anschriften" jsonb DEFAULT '{}'::jsonb NOT NULL;

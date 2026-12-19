@@ -4,7 +4,8 @@ import { TerminBezahlen } from "@/components/kassieren";
 import { Kennzahl } from "@/components/kennzahl";
 import { OrtAngabe } from "@/components/ort-angabe";
 import { Zeichen } from "@/components/zeichen";
-import { euro, formatDatumLang, hinweisText, TERMIN_STATUS, uhrzeit } from "@/lib/format";
+import { ZuschussAntrag } from "@/components/zuschuss-antrag";
+import { euro, formatDatumLang, TERMIN_STATUS, uhrzeit } from "@/lib/format";
 import { praxisApi } from "@/server/lumiva";
 
 /** Begrüßung nach Wiener Tageszeit. */
@@ -31,7 +32,9 @@ export default async function Uebersicht() {
     lumiva.zahlungen.verfuegbar(),
   ]);
   const jetzt = new Date();
-  const mitHinweis = patienten.filter((p) => p.hinweise.length > 0);
+  // Antrag als PDF enthält die Diagnose: nur für Therapeuten (§ 45 PThG 2024).
+  const antraege =
+    ich.praxis?.rolle === "assistenz" ? [] : patienten.filter((p) => p.zuschussAntragFaellig);
   const leer = heute.aktivePatienten === 0;
   const naechster = heute.termine.find((t) => t.status === "geplant" && t.ende > jetzt);
   const offeneNoten = heute.offeneHonorarnoten.anzahl;
@@ -155,38 +158,19 @@ export default async function Uebersicht() {
           )}
         </section>
 
-        <section className="karte flex flex-col gap-4">
-          <h2 className="karten-titel">Kostenzuschuss im Blick</h2>
-          {mitHinweis.length === 0 ? (
-            <p className="flex items-center gap-3 text-muted text-sm">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                <Zeichen name="haken" className="size-4" />
-              </span>
-              Alles in Ordnung. Keine fehlenden Bestätigungen.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-3 text-sm">
-              {mitHinweis.map((p) => (
-                <li key={p.id} className="flex gap-3">
-                  <span
-                    aria-hidden="true"
-                    className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-500 shadow-[0_0_8px_1px_rgb(245_158_11/0.5)]"
-                  />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <Link href={`/patienten/${p.id}`} className="verweis self-start font-medium">
-                      {p.vorname} {p.nachname}
-                    </Link>
-                    {p.hinweise.map((h) => (
-                      <span key={h.art} className="text-muted">
-                        {hinweisText(h)}
-                      </span>
-                    ))}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        {antraege.length > 0 && (
+          <section className="karte flex flex-col gap-4">
+            <h2 className="karten-titel">Zuschussanträge</h2>
+            {antraege.map((p) => (
+              <ZuschussAntrag
+                key={p.id}
+                patientId={p.id}
+                sitzungen={p.sitzungen}
+                name={`${p.vorname} ${p.nachname}`}
+              />
+            ))}
+          </section>
+        )}
       </div>
     </div>
   );

@@ -11,12 +11,13 @@ import { File } from "expo-file-system";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
-import { Fehler, Knopf, Reihe } from "@/components/ui";
+import { Fehler, Knopf } from "@/components/ui";
 import { Spacing } from "@/constants/theme";
 import { apiFetch } from "@/lib/auth";
 import { fehlerText } from "@/lib/format";
 
-type Modus = "diktat" | "sitzung";
+/** Nur Diktate; ganze Sitzungen werden nicht aufgenommen. */
+type Modus = "diktat";
 type Phase = Modus | "verarbeitung" | null;
 export type Entwurf = { transkript: string; entwurf: string };
 
@@ -66,19 +67,17 @@ function stoppen(
 }
 
 /**
- * Diktat oder Sitzung aufnehmen, Doku-Entwurf von der KI auf dem eigenen Server.
+ * Diktat aufnehmen, Doku-Entwurf von der KI auf dem eigenen Server.
  * Wie in der Web-App: Die Aufnahme geht nur an den eigenen Server und wird nicht gespeichert;
  * der Entwurf landet im Formular und wird erst mit „Eintrag speichern“ gespeichert.
  */
 export function Diktat({
   patientId,
   art,
-  sitzungErlaubt,
   fertig,
 }: {
   patientId: string;
   art: string;
-  sitzungErlaubt: boolean;
   fertig: (e: Entwurf) => void;
 }) {
   const rekorder = useAudioRecorder(OPTIONEN);
@@ -119,7 +118,7 @@ export function Diktat({
   }
 
   async function beenden() {
-    if (phase !== "diktat" && phase !== "sitzung") return;
+    if (phase !== "diktat") return;
     const gesendet = phase;
     setPhase("verarbeitung");
     const uri = await stoppen(rekorder, laufend);
@@ -168,25 +167,15 @@ export function Diktat({
         </ThemedText>
       ) : phase ? (
         <View style={{ gap: Spacing.two }}>
-          <Laufzeit rekorder={rekorder} text={phase === "diktat" ? "Diktat" : "Sitzung"} />
+          <Laufzeit rekorder={rekorder} text="Diktat" />
           <Knopf text="Beenden und Entwurf erstellen" onPress={beenden} />
         </View>
       ) : (
-        <Reihe>
-          <Knopf text="Diktat aufnehmen" art="zweit" onPress={() => starten("diktat")} />
-          <Knopf
-            text="Sitzung aufnehmen"
-            art="zweit"
-            deaktiviert={!sitzungErlaubt}
-            onPress={() => starten("sitzung")}
-          />
-        </Reihe>
+        <Knopf text="Diktat aufnehmen" art="zweit" onPress={() => starten("diktat")} />
       )}
       <ThemedText type="small" themeColor="textSecondary">
         KI auf deinem eigenen Server. Die Aufnahme wird nicht gespeichert, nur dein geprüfter
         Eintrag und das Transkript, wenn du es nicht leerst.
-        {!sitzungErlaubt &&
-          " Sitzungen aufnehmen geht erst mit eingetragener Einwilligung des Patienten (in der Web-App)."}
       </ThemedText>
       {fehler && <Fehler text={fehler} />}
     </View>
