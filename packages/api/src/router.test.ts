@@ -7,6 +7,10 @@ import { createCaller } from "./index";
 import type { Kontext } from "./trpc";
 
 let db: Datenbank;
+/** Kleinstes PNG (1×1 Pixel). */
+const PNG_1X1 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
 const hauptschluessel = neuerSchluessel();
 
 async function benutzerAnlegen(id: string, name: string) {
@@ -154,6 +158,30 @@ describe("LUMIVA-API", () => {
       [false, null],
       [false, null],
     ]);
+    // Stempel und Unterschrift: nur PNG; die Note merkt sich, mit welcher sie ausgestellt wurde.
+    const e = await api.praxis.einstellungen();
+    await api.praxis.speichern({
+      name: e.name,
+      strasse: e.strasse,
+      plz: e.plz,
+      ort: e.ort,
+      email: e.email,
+      iban: e.iban,
+      behandlungsmethode: "Hypnosepsychotherapie",
+      stempel: "Praxis für\r\nPsychotherapie\r\nHypnose",
+    });
+    await expect(
+      api.praxis.unterschriftSpeichern({ png: Buffer.from("<svg/>").toString("base64") }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      api.praxis.unterschriftSpeichern({ png: `${PNG_1X1.slice(0, 20)}AAAA` }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await api.praxis.unterschriftSpeichern({ png: PNG_1X1 });
+    expect(await api.praxis.einstellungen()).toMatchObject({
+      behandlungsmethode: "Hypnosepsychotherapie",
+      stempel: "Praxis für\nPsychotherapie\nHypnose",
+      unterschrift: `data:image/png;base64,${PNG_1X1}`,
+    });
     const note = await api.honorarnoten.ausstellen({
       patientId,
       terminIds: offen.map((o) => o.id),
@@ -167,6 +195,13 @@ describe("LUMIVA-API", () => {
 
     const pdf = await api.honorarnoten.pdf({ id: note.id });
     expect(Buffer.from(pdf.base64, "base64").subarray(0, 4).toString()).toBe("%PDF");
+    const mitBild = (b64: string) =>
+      Buffer.from(b64, "base64").toString("latin1").includes("/Image");
+    expect(mitBild(pdf.base64)).toBe(true);
+    // Ohne Unterschrift für neue Noten: Die ausgestellte behält ihre.
+    await api.praxis.unterschriftEntfernen();
+    expect((await api.praxis.einstellungen()).unterschrift).toBeNull();
+    expect(mitBild((await api.honorarnoten.pdf({ id: note.id })).base64)).toBe(true);
 
     // Abgerechnete Termine lassen sich nicht mehr umstellen; nach Storno wieder abrechenbar.
     await expect(

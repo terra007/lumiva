@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.18",
+    "@fontsource/carlito": "5.3.1",
     "@lumiva/api": "workspace:*",
     "@lumiva/db": "workspace:*",
     "@lumiva/domain": "workspace:*",

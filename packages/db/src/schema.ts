@@ -97,11 +97,34 @@ export const mitgliedschaften = pgTable(
     berufsbezeichnung: text(),
     /** Methode laut Psychotherapeutenliste, z. B. "Systemische Familientherapie"; steht auf der Honorarnote. */
     behandlungsmethode: text(),
+    /** Zeilen des Stempels zwischen Name und Anschrift, z. B. "Praxis für\nPsychotherapie\nHypnose". */
+    stempel: text(),
+    /** Aktuelle Unterschrift für Honorarnoten; ausgestellte Noten verweisen auf ihre eigene. */
+    unterschriftId: uuid(),
     /** § 45 Abs. 2 PThG 2024: Belehrung von Hilfspersonen über die Verschwiegenheit. */
     verschwiegenheitBelehrtAm: timestamp({ withTimezone: true }),
     erstelltAm: erstelltAm(),
   },
   (t) => [primaryKey({ columns: [t.praxisId, t.benutzerId] })],
+);
+
+/**
+ * Unterschriften für die Honorarnote (PNG, transparenter Hintergrund). Werden nie geändert oder
+ * gelöscht: Ausgestellte Noten verweisen auf die Unterschrift, mit der sie ausgestellt wurden.
+ */
+export const unterschriften = pgTable(
+  "unterschriften",
+  {
+    id: id(),
+    praxisId: uuid()
+      .notNull()
+      .references(() => praxen.id),
+    benutzerId: text().notNull(),
+    /** PNG als Base64. */
+    png: text().notNull(),
+    erstelltAm: erstelltAm(),
+  },
+  (t) => [index().on(t.praxisId, t.benutzerId)],
 );
 
 export const patienten = pgTable(
