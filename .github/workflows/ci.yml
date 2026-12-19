@@ -57,4 +57,3 @@ jobs:
         run: |
           printf 'LUMIVA_DOMAIN=example.at\nPOSTGRES_PASSWORT=abc\nLUMIVA_HAUPTSCHLUESSEL=x\nBETTER_AUTH_SECRET=y\n' > .env
           docker compose config --quiet
-          COMPOSE_PROFILES=ki docker compose config --quiet

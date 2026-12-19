@@ -13,10 +13,7 @@ export function freigegeben(herkunft: string | null): herkunft is string {
   return herkunft !== null && ERLAUBT.has(herkunft);
 }
 
-/**
- * CORS-Köpfe mit Anmeldung für freigegebene Herkünfte, sonst keine. Für den Proxy (/api) und
- * die Diktat-Route, die wegen großer Aufnahmen nicht durch den Proxy läuft.
- */
+/** CORS-Köpfe mit Anmeldung für freigegebene Herkünfte, sonst keine. Für den Proxy (/api). */
 export function corsKoepfe(req: Request, methoden: string): Record<string, string> {
   const herkunft = req.headers.get("origin");
   if (!freigegeben(herkunft)) return {};

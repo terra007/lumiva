@@ -1,18 +1,15 @@
 # LUMIVA auf einem eigenen IONOS-Server
 
-Alles läuft auf **einem Server unter deiner Kontrolle** in einem Rechenzentrum in der EU: LUMIVA, die
-Datenbank und (wenn eingeschaltet, standardmäßig aus) die KI für die Dokumentation. Keine Daten gehen an OpenAI, Google
-oder andere KI-Anbieter.
+Alles läuft auf **einem Server unter deiner Kontrolle** in einem Rechenzentrum in der EU: LUMIVA und
+die Datenbank. LUMIVA verwendet keine KI.
 
-| Dienst      | Aufgabe                                                   | Software (frei)                   |
-| ----------- | --------------------------------------------------------- | --------------------------------- |
-| `caddy`     | HTTPS mit automatischem Zertifikat (Let's Encrypt)        | Caddy                             |
-| `web`       | LUMIVA (Web-App und API für die mobile App)               | dieses Repo                       |
-| `datenbank` | PostgreSQL, Gesundheitsdaten zusätzlich feldverschlüsselt | PostgreSQL 18                     |
-| `whisper`   | Sprache zu Text für Diktat und Sitzungsaufnahme (KI)      | Whisper über Speaches             |
-| `ollama`    | Doku-Entwurf aus dem Text (KI)                            | Qwen 2.5 (oder Llama) über Ollama |
+| Dienst      | Aufgabe                                                   | Software (frei) |
+| ----------- | --------------------------------------------------------- | --------------- |
+| `caddy`     | HTTPS mit automatischem Zertifikat (Let's Encrypt)        | Caddy           |
+| `web`       | LUMIVA (Web-App und API für die mobile App)               | dieses Repo     |
+| `datenbank` | PostgreSQL, Gesundheitsdaten zusätzlich feldverschlüsselt | PostgreSQL 18   |
 
-Nur Caddy ist von außen erreichbar (Port 80 und 443). Datenbank und KI hängen nur im internen
+Nur Caddy ist von außen erreichbar (Port 80 und 443). Die Datenbank hängt nur im internen
 Docker-Netz. Die Skripte in diesem Ordner:
 
 | Skript                  | Wann                                                         |
@@ -26,14 +23,7 @@ Docker-Netz. Die Skripte in diesem Ordner:
 ## 1. Bei IONOS bestellen
 
 - **VPS** oder **Cloud Server** mit **Ubuntu 24.04**, Rechenzentrum in der EU (z. B. Deutschland).
-  - **Ohne KI:** 2 bis 4 vCPU, 8 GB RAM, 80 GB SSD reichen für eine Praxis.
-  - **Mit KI** (Diktat und Sitzungsaufnahme): mindestens 8 vCPU, 32 GB RAM, 100 GB SSD. Ein Diktat
-    von 5 Minuten dauert dann etwa 1 bis 2 Minuten, eine ganze Sitzung (50 Minuten) auf der CPU
-    etwa 15 bis 25 Minuten.
-  - **Kleine KI** (Aufgaben diktieren, kurze Doku-Diktate) auf 4 vCPU / 8 GB: mit den kleinen
-    Modellen aus `env.beispiel` (`faster-whisper-small`, `qwen2.5:3b`). Ganze Sitzungen
-    aufzunehmen ist darauf zu langsam.
-  - Die KI lässt sich jederzeit später zuschalten (Abschnitt 5), dann den Server vergrößern.
+  - 2 bis 4 vCPU, 8 GB RAM, 80 GB SSD reichen für eine Praxis.
 - Bei der Bestellung einen **SSH-Schlüssel** hinterlegen statt nur ein Root-Passwort
   (Windows: `ssh-keygen -t ed25519` in PowerShell, dann den Inhalt von `~\.ssh\id_ed25519.pub`
   einfügen).
@@ -73,7 +63,7 @@ cd /opt/lumiva/deploy/ionos
 ```
 
 Das Skript fragt nach der Domain, erzeugt Datenbank-Passwort, Hauptschlüssel und Sitzungs-Geheimnis
-in `.env`, prüft alles und startet. Die KI ist zunächst aus; zuschalten siehe Abschnitt 5.
+in `.env`, prüft alles und startet.
 
 **Den Inhalt der `.env` sofort sichern** (Passwortmanager und Ausdruck im Safe). Ohne
 `LUMIVA_HAUPTSCHLUESSEL` sind alle Akten unlesbar, auch aus jedem Backup.
@@ -111,8 +101,6 @@ Auf einem neuen Server: Schritte 2 und 3 wie oben, aber vorher die gesicherte `.
 
 - **Updates:** `./aktualisieren.sh` (Backup, `git pull`, neu bauen). Die Datenbank wird beim Start
   automatisch migriert.
-- **KI zuschalten:** in `.env` `COMPOSE_PROFILES=ki` setzen, Modelle passend zur Servergröße
-  wählen (Abschnitt 1) und `./einrichten.sh` ausführen. Abschalten: Zeile leeren und `docker compose up -d --remove-orphans`.
 - **Zustand:** `docker compose ps`, Logs: `docker compose logs -f web`.
 - **Mobile App:** Beim Bauen der App `EXPO_PUBLIC_API_URL=https://deine-domain` setzen.
 - **E-Mail für „Passwort vergessen“:** ein Postfach anlegen (z. B. `noreply@deinedomain.at` bei
@@ -130,20 +118,3 @@ Auf einem neuen Server: Schritte 2 und 3 wie oben, aber vorher die gesicherte `.
   Passkeys gelten nur für die Domain, unter der sie eingerichtet wurden: Nach einem Umzug auf eine
   andere Domain (`BETTER_AUTH_URL`) Face ID neu einrichten.
 - **Zugriff aufs Server-Konto** nur für dich; SSH-Schlüssel nicht weitergeben.
-
-## KI und Datenschutz
-
-- Die Aufnahme geht vom Browser direkt an diesen Server, wird im Arbeitsspeicher in Text
-  umgewandelt und zusammengefasst und **nicht gespeichert**. Gespeichert wird nur der Eintrag,
-  den du geprüft und mit „Eintrag speichern“ bestätigt hast.
-- **Diktat nach der Sitzung** (du sprichst selbst): keine Einwilligung des Patienten nötig.
-- **Aufnahme der ganzen Sitzung:** nur mit schriftlicher Einwilligung (DSGVO Art. 9 Abs. 2 lit. a).
-  LUMIVA druckt die Vorlage aus der Akte („Einwilligung zum Unterschreiben drucken“). Erst mit
-  eingetragenem Datum ist die Aufnahme freigeschaltet. Die Vorlage vor dem ersten Einsatz
-  rechtlich prüfen lassen.
-- **Aufgaben diktieren** (Seite Aufgaben): Die KI fasst zusammen und teilt in einzelne Aufgaben,
-  mit Fälligkeit, wenn du einen Tag nennst („bis Freitag“). Gespeichert wird erst, was du mit
-  „Übernehmen“ bestätigst.
-- Jeder KI-Entwurf steht im Zugriffsprotokoll (`ki-entwurf`, `ki-aufgaben`), ohne Inhalte.
-- Modelle wechseln: `WHISPER_MODELL` und `SPRACHMODELL` in der `.env` ändern und
-  `./einrichten.sh` erneut ausführen. Genauer, aber langsamer: `Systran/faster-whisper-large-v3`.

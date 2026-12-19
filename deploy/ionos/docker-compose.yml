@@ -1,9 +1,6 @@
 # LUMIVA auf einem eigenen Server (z. B. IONOS Cloud Server, Ubuntu 24.04).
 # Alles läuft auf diesem einen Server; nach außen offen ist nur Caddy (HTTPS, Port 80/443).
 # Anleitung: deploy/ionos/README.md
-#
-# Die KI (whisper, ollama) läuft nur mit COMPOSE_PROFILES=ki in der .env. Ohne sie bleiben die
-# KI-Adressen für die Web-App leer, und LUMIVA blendet Diktat und Sitzungsaufnahme aus.
 
 # Logs begrenzen, damit die Platte nicht vollläuft. Gesundheitsdaten stehen nicht in den Logs.
 x-logs: &logs
@@ -44,11 +41,6 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET fehlt in .env}
       BETTER_AUTH_URL: https://${LUMIVA_DOMAIN}
       LUMIVA_HERKUENFTE: https://${LUMIVA_DOMAIN}
-      # KI nur über die beiden Dienste unten, im internen Netz dieses Servers. Leer = KI aus.
-      LUMIVA_KI_TRANSKRIPTION_URL: ${COMPOSE_PROFILES:+http://whisper:8000/v1}
-      LUMIVA_KI_TRANSKRIPTION_MODELL: ${WHISPER_MODELL:-}
-      LUMIVA_KI_SPRACHMODELL_URL: ${COMPOSE_PROFILES:+http://ollama:11434}
-      LUMIVA_KI_SPRACHMODELL: ${SPRACHMODELL:-}
       # Mailversand für „Passwort vergessen“. Leer = keine Mails, der Link ist dann ausgeblendet.
       LUMIVA_SMTP_HOST: ${SMTP_HOST:-}
       LUMIVA_SMTP_PORT: ${SMTP_PORT:-465}
@@ -68,7 +60,7 @@ services:
       timeout: 10s
       start_period: 60s
       retries: 3
-    networks: [vorne, intern, ki]
+    networks: [vorne, intern]
     <<: [*logs, *haertung]
 
   datenbank:
@@ -84,30 +76,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -U lumiva"]
       interval: 5s
       retries: 20
-    # Nur die Web-App erreicht die Datenbank; Caddy und die KI-Dienste nicht.
+    # Nur die Web-App erreicht die Datenbank, Caddy nicht.
     networks: [intern]
-    <<: [*logs, *haertung]
-
-  # Sprache zu Text (Whisper, frei), OpenAI-kompatible Schnittstelle. Die KI-Dienste sind nur
-  # für die Web-App erreichbar, nicht für die Datenbank. Internetzugang haben sie, weil sie ihre
-  # Modelle selbst laden; die Aufnahmen schickt LUMIVA nur an sie, nie nach außen.
-  whisper:
-    image: ghcr.io/speaches-ai/speaches:0.8.3-cpu
-    profiles: [ki]
-    restart: unless-stopped
-    volumes:
-      - whisper-modelle:/home/ubuntu/.cache/huggingface/hub
-    networks: [ki]
-    <<: [*logs, *haertung]
-
-  # Freies Sprachmodell für den Doku-Entwurf.
-  ollama:
-    image: ollama/ollama:0.40.15
-    profiles: [ki]
-    restart: unless-stopped
-    volumes:
-      - ollama-modelle:/root/.ollama
-    networks: [ki]
     <<: [*logs, *haertung]
 
 networks:
@@ -115,11 +85,8 @@ networks:
   # Ohne Internetzugang: Datenbank.
   intern:
     internal: true
-  ki:
 
 volumes:
   caddy-daten:
   caddy-konfig:
   datenbank:
-  whisper-modelle:
-  ollama-modelle:

@@ -44,7 +44,6 @@ export const dokuRouter = router({
       art: z.art,
       inhalt: dec(ctx.praxis, "doku_eintraege.inhalt", z.id, z.inhaltEnc),
       diagnoseIcd10: decOpt(ctx.praxis, "doku_eintraege.diagnose_icd10", z.id, z.diagnoseIcd10Enc),
-      transkript: decOpt(ctx.praxis, "doku_eintraege.transkript", z.id, z.transkriptEnc),
       erstelltAm: z.erstelltAm,
       geaendertAm: z.geaendertAm,
       geloeschtAm: z.geloeschtAm,
@@ -68,8 +67,6 @@ export const dokuRouter = router({
           )
           .max(10)
           .optional(),
-        /** Wörtliches Transkript der KI-Aufnahme, optional mitgespeichert. */
-        transkript: z.string().trim().max(200_000).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -106,28 +103,15 @@ export const dokuRouter = router({
               [...new Set(input.diagnoseIcd10)].join(", "),
             )
           : null,
-        transkriptEnc: input.transkript
-          ? enc(ctx.praxis, "doku_eintraege.transkript", id, input.transkript)
-          : null,
         erstelltVon: ctx.benutzer.id,
       });
       await protokollieren(ctx, "angelegt", "doku", id);
       return { id };
     }),
 
-  /** Zusammenfassung (`inhalt`) oder Transkript eines Eintrags ändern. Ein leeres Transkript wird entfernt. */
+  /** Text eines Eintrags ändern. */
   bearbeiten: therapeutisch
-    .input(
-      z
-        .object({
-          id: z.uuid(),
-          inhalt: z.string().trim().min(1).max(20_000).optional(),
-          transkript: z.string().trim().max(200_000).optional(),
-        })
-        .refine((w) => w.inhalt !== undefined || w.transkript !== undefined, {
-          message: "Nichts zu speichern.",
-        }),
-    )
+    .input(z.object({ id: z.uuid(), inhalt: z.string().trim().min(1).max(20_000) }))
     .mutation(async ({ ctx, input }) => {
       const e = await eintragLaden(ctx, input.id);
       if (e.geloeschtAm)
@@ -138,26 +122,12 @@ export const dokuRouter = router({
       await ctx.db
         .update(schema.dokuEintraege)
         .set({
-          ...(input.inhalt !== undefined && {
-            inhaltEnc: enc(ctx.praxis, "doku_eintraege.inhalt", e.id, input.inhalt),
-          }),
-          ...(input.transkript !== undefined && {
-            transkriptEnc: input.transkript
-              ? enc(ctx.praxis, "doku_eintraege.transkript", e.id, input.transkript)
-              : null,
-          }),
+          inhaltEnc: enc(ctx.praxis, "doku_eintraege.inhalt", e.id, input.inhalt),
           geaendertAm: new Date(),
         })
         .where(eq(schema.dokuEintraege.id, e.id));
-      // Die alte Fassung bleibt im Protokoll nachvollziehbar, ohne Inhalt: nur dass, wann und welches Feld.
-      await protokollieren(ctx, "geaendert", "doku", e.id, {
-        felder: [
-          input.inhalt !== undefined && "inhalt",
-          input.transkript !== undefined && "transkript",
-        ]
-          .filter(Boolean)
-          .join(", "),
-      });
+      // Im Protokoll nur, dass und wann geändert wurde, ohne Inhalt.
+      await protokollieren(ctx, "geaendert", "doku", e.id, { felder: "inhalt" });
     }),
 
   /**

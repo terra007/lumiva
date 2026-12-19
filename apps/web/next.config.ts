@@ -4,17 +4,16 @@ import type { NextConfig } from "next";
 /**
  * Content-Security-Policy: LUMIVA lädt nichts von fremden Servern. Inline-Skripte braucht Next.js
  * für das Hydrieren der Seiten; fremde Skripte, Verbindungen nach außen und das Einbetten in
- * fremde Seiten (Clickjacking) sind gesperrt. data: für QR-Codes (Zwei-Faktor, helloCash-Beleg),
- * blob: für Diktat-Aufnahmen. Nur im Produktions-Build: `next dev` braucht eval.
+ * fremde Seiten (Clickjacking) sind gesperrt. data: für QR-Codes (Zwei-Faktor, helloCash-Beleg).
+ * Nur im Produktions-Build: `next dev` braucht eval.
  */
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data:",
   "font-src 'self'",
   "connect-src 'self'",
-  "media-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
