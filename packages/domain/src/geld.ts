@@ -17,3 +17,14 @@ export function centAusEingabe(text: string): number | null {
   if (!/^\d+([.,]\d{1,2})?$/.test(t)) return Number.NaN;
   return Math.round(Number(t.replace(",", ".")) * 100);
 }
+
+/**
+ * IBAN in Vierergruppen, wie auf Papier üblich (ISO 13616: „AT61 1904 3002 3457 3201“).
+ * Gespeichert wird sie ohne Leerzeichen.
+ */
+export function ibanLesbar(iban: string): string {
+  return iban
+    .replace(/\s/g, "")
+    .toUpperCase()
+    .replace(/(.{4})(?=.)/g, "$1 ");
+}

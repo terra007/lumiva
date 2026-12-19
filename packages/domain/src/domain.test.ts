@@ -4,6 +4,7 @@ import {
   formatHonorarnoteNummer,
   ICD10_FORMAT,
   ICD10_KATALOG,
+  ibanLesbar,
   istGueltigeSvNummer,
   loeschbarAb,
   SITZUNG_ZUSCHUSSANTRAG,
@@ -14,6 +15,13 @@ import {
   wochenBeginn,
   zuschussAntragFaellig,
 } from "./index";
+
+describe("ibanLesbar", () => {
+  it("setzt Vierergruppen", () => {
+    expect(ibanLesbar("AT611904300234573201")).toBe("AT61 1904 3002 3457 3201");
+    expect(ibanLesbar("de89 3704 0044 0532 0130 00")).toBe("DE89 3704 0044 0532 0130 00");
+  });
+});
 
 describe("formatEuro", () => {
   it("formatiert Cent als Euro nach österreichischer Schreibweise", () => {
