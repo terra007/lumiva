@@ -2,8 +2,9 @@ import {
   formatDatum,
   formatEuro,
   type HonorarnoteInhalt,
+  ICD10_KATALOG,
+  icd10Liste,
   TRAEGER_NAME,
-  UST_BEFREIUNGSVERMERK,
 } from "@lumiva/domain";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 
@@ -29,13 +30,18 @@ export function druckbar(t: string): string {
   return aus;
 }
 
-/** Honorarnote als PDF, A4, mit allen Angaben für den Kostenzuschuss. */
+/**
+ * Honorarnote als PDF, A4, aufgebaut wie der Honorarnotenvordruck des ÖBVP
+ * (https://www.psychotherapie.at/sites/default/files/downloads/OEBVP-Honorarnotenvordrucke-Muster.pdf),
+ * ohne dessen Logo. Vorausgefüllt mit Praxis, Patient, Diagnose, Methode, Behandlungstagen und
+ * Betrag; „Versicherter“ und die Anweisung des Kostenzuschusses füllt der Patient von Hand aus.
+ */
 export async function honorarnotePdf(
   n: HonorarnoteInhalt,
   vermerke: {
     bezahltAm: string | null;
     storniertAm: string | null;
-    /** Schon kassierte Beträge, etwa gleich nach jeder Sitzung (Registrierkasse). */
+    /** Schon kassierte Beträge, etwa gleich nach der Sitzung (Registrierkasse). */
     zahlungen?: { am: string; betragCent: number; zahlungsart: string }[];
   },
 ): Promise<Uint8Array> {
@@ -43,180 +49,328 @@ export async function honorarnotePdf(
   doc.setTitle(`Honorarnote ${n.nummer}`);
   doc.setAuthor(n.praxis.name);
   doc.setCreator("LUMIVA");
-  const FORMAT: [number, number] = [595.28, 841.89];
-  const OBEN = 790;
-  let seite = doc.addPage(FORMAT);
+  const BREITE = 595.28;
+  const HOEHE = 841.89;
+  const seite = doc.addPage([BREITE, HOEHE]);
   const schrift = await doc.embedFont(StandardFonts.Helvetica);
   const fett = await doc.embedFont(StandardFonts.HelveticaBold);
-  const dunkel = rgb(0.11, 0.14, 0.19);
-  const grau = rgb(0.36, 0.39, 0.45);
-  const links = 56;
-  const rechts = 539;
-  let y = OBEN;
-  /** Neue Seite, wenn unten weniger als `hoehe` Punkte frei sind. */
-  const platz = (hoehe: number) => {
-    if (y - hoehe >= 60) return;
-    seite = doc.addPage(FORMAT);
-    y = OBEN;
-  };
+  const schwarz = rgb(0.1, 0.1, 0.1);
+  // Eingetragene Werte etwas dunkelblau, damit sie sich vom Vordruck abheben.
+  const wert = rgb(0.08, 0.16, 0.36);
+  const rot = rgb(0.7, 0.15, 0.15);
 
-  const text = (
-    t: string,
-    x: number,
-    opts: { groesse?: number; bold?: boolean; farbe?: typeof dunkel } = {},
-  ) =>
+  // Maße nach dem Vordruck (900 Pixel breit): x und y in Pixeln, y von oben.
+  const K = BREITE / 900;
+  const xp = (px: number) => px * K;
+  const yp = (px: number) => HOEHE - px * K;
+  type Stil = { groesse?: number; bold?: boolean; farbe?: typeof schwarz };
+  const breite = (t: string, o: Stil = {}) =>
+    (o.bold ? fett : schrift).widthOfTextAtSize(druckbar(t), o.groesse ?? 10);
+  const text = (t: string, x: number, y: number, o: Stil = {}) =>
     seite.drawText(druckbar(t), {
-      x,
-      y,
-      size: opts.groesse ?? 10,
-      font: opts.bold ? fett : schrift,
-      color: opts.farbe ?? dunkel,
+      x: xp(x),
+      y: yp(y),
+      size: o.groesse ?? 10,
+      font: o.bold ? fett : schrift,
+      color: o.farbe ?? schwarz,
     });
-  const rechtsbuendig = (
-    t: string,
-    xRechts: number,
-    opts: { groesse?: number; bold?: boolean } = {},
-  ) => {
-    const breite = (opts.bold ? fett : schrift).widthOfTextAtSize(druckbar(t), opts.groesse ?? 10);
-    text(t, xRechts - breite, opts);
+  const rechtsbuendig = (t: string, xRechts: number, y: number, o: Stil = {}) =>
+    text(t, xRechts - breite(t, o) / K, y, o);
+  /** Kürzt Text mit „…“, bis er in die Breite (Pixel) passt. */
+  const passend = (t: string, maxPx: number, o: Stil = {}) => {
+    let k = druckbar(t);
+    if (breite(k, o) / K <= maxPx) return k;
+    while (k.length > 1 && breite(`${k}…`, o) / K > maxPx) k = k.slice(0, -1);
+    return `${k.trimEnd()}…`;
   };
-  const zeile = () => {
+  const punkte = (von: number, bis: number, y: number) =>
     seite.drawLine({
-      start: { x: links, y: y + 4 },
-      end: { x: rechts, y: y + 4 },
-      thickness: 0.5,
-      color: rgb(0.85, 0.84, 0.8),
+      start: { x: xp(von), y: yp(y) },
+      end: { x: xp(bis), y: yp(y) },
+      thickness: 0.8,
+      color: schwarz,
+      dashArray: [0.8, 1.6],
     });
+  const strich = (von: number, bis: number, y: number, dicke = 0.8) =>
+    seite.drawLine({
+      start: { x: xp(von), y: yp(y) },
+      end: { x: xp(bis), y: yp(y) },
+      thickness: dicke,
+      color: schwarz,
+    });
+  /** Kästchen zum Ankreuzen; y ist die Grundlinie des Texts daneben. */
+  const kaestchen = (x: number, y: number, an = false) => {
+    seite.drawRectangle({
+      x: xp(x),
+      y: yp(y) - 0.5,
+      width: 8,
+      height: 8,
+      borderColor: schwarz,
+      borderWidth: 0.7,
+    });
+    if (!an) return;
+    for (const [a, b] of [
+      [0, 8],
+      [8, 0],
+    ] as const)
+      seite.drawLine({
+        start: { x: xp(x) + 1.5, y: yp(y) + a * 0.8125 + 1 },
+        end: { x: xp(x) + 6.5, y: yp(y) + b * 0.8125 + 1 },
+        thickness: 1.2,
+        color: wert,
+      });
   };
+  const klein = { groesse: 7 } satisfies Stil;
+  const eintrag = { farbe: wert, groesse: 10.5 } satisfies Stil;
 
-  // Kopf: Praxis
-  text(n.praxis.name, links, { groesse: 14, bold: true });
-  y -= 16;
-  text(
-    n.therapeut.name + (n.therapeut.berufsbezeichnung ? `, ${n.therapeut.berufsbezeichnung}` : ""),
-    links,
-    { farbe: grau },
+  // Kopf: Ort und Datum, Stampiglie (Praxis und Therapeut), Feld für einen Code.
+  const ort = /\d{4}\s+(.+)$/.exec(n.praxis.anschrift)?.[1]?.trim() ?? "";
+  rechtsbuendig(
+    [ort, formatDatum(n.ausstellungsdatum)].filter(Boolean).join(", "),
+    880,
+    82,
+    eintrag,
   );
-  for (const t of [
-    n.praxis.anschrift,
-    [n.praxis.telefon, n.praxis.email].filter(Boolean).join(" · "),
-  ]) {
-    if (!t) continue;
-    y -= 13;
-    text(t, links, { farbe: grau });
-  }
+  punkte(615, 880, 88);
+  text("Ort, Datum der Ausstellung", 615, 101, klein);
 
-  // Empfänger
-  y -= 40;
-  text(`${n.patient.vorname} ${n.patient.nachname}`, links, { bold: true });
-  if (n.patient.anschrift) {
-    for (const t of n.patient.anschrift.split(/,\s*|\n/)) {
-      y -= 13;
-      text(t, links);
-    }
-  }
+  const stempel = [
+    { t: n.praxis.name, o: { ...eintrag, bold: true } },
+    {
+      t:
+        n.therapeut.name +
+        (n.therapeut.berufsbezeichnung ? `, ${n.therapeut.berufsbezeichnung}` : ""),
+      o: eintrag,
+    },
+    { t: n.praxis.anschrift, o: eintrag },
+    { t: [n.praxis.telefon, n.praxis.email].filter(Boolean).join(" · "), o: eintrag },
+  ].filter((z) => z.t);
+  stempel.forEach((z, i) => {
+    text(passend(z.t, 380, z.o), 43, 128 - (stempel.length - 1 - i) * 18, z.o);
+  });
+  punkte(43, 420, 135);
+  text("Stampiglie des Psychotherapeuten", 43, 148, klein);
 
-  y -= 40;
-  text(`Honorarnote Nr. ${n.nummer}`, links, { groesse: 16, bold: true });
-  rechtsbuendig(`Datum: ${formatDatum(n.ausstellungsdatum)}`, rechts);
+  text("Patient / Code", 618, 172);
+  seite.drawRectangle({
+    x: xp(748),
+    y: yp(195),
+    width: xp(880) - xp(748),
+    height: xp(57),
+    borderColor: schwarz,
+    borderWidth: 0.8,
+  });
 
-  // Angaben für den Kostenzuschuss
-  y -= 26;
-  const angaben: [string, string][] = [
-    ["Geburtsdatum", formatDatum(n.patient.geburtsdatum)],
-    ["Sozialversicherungsnr.", n.patient.svNummer ?? "–"],
-    [
-      "Versicherungsträger",
-      TRAEGER_NAME[n.patient.versicherungstraeger] ?? n.patient.versicherungstraeger,
-    ],
-    ["Diagnose (ICD-10)", n.diagnoseIcd10 ?? "–"],
-  ];
-  for (const [k, v] of angaben) {
-    text(k, links, { farbe: grau });
-    text(v, links + 140);
-    y -= 14;
-  }
-
-  // Leistungen
-  y -= 16;
-  text("Datum", links, { bold: true });
-  text("Leistung", links + 80, { bold: true });
-  rechtsbuendig("Dauer", links + 380, { bold: true });
-  rechtsbuendig("Honorar", rechts, { bold: true });
-  y -= 6;
-  zeile();
-  for (const s of n.sitzungen) {
-    platz(16);
-    y -= 16;
-    text(formatDatum(s.datum), links);
-    text(s.bezeichnung, links + 80);
-    rechtsbuendig(`${s.dauerMinuten} Min.`, links + 380);
-    rechtsbuendig(formatEuro(s.honorarCent), rechts);
-  }
-  platz(120);
-  y -= 8;
-  zeile();
-  y -= 14;
-  text(
-    `Summe (${n.sitzungen.length} ${n.sitzungen.length === 1 ? "Sitzung" : "Sitzungen"}, Einzelbehandlung)`,
-    links,
-    { bold: true },
-  );
-  rechtsbuendig(formatEuro(n.summeCent), rechts, { bold: true });
-
-  // Zahlungsvermerk: Die ÖGK erstattet nur gegen die bezahlte Honorarnote
-  // (https://oegk.at/psyche), daher jede Zahlung mit Datum, Art und Betrag.
-  const gezahlt = vermerke.zahlungen ?? [];
-  const gezahltSumme = gezahlt.reduce((s, z) => s + z.betragCent, 0);
-  const offen = Math.max(0, n.summeCent - gezahltSumme);
-  for (const z of gezahlt) {
-    platz(14);
-    y -= 14;
-    text(`Bezahlt am ${formatDatum(z.am)} (${z.zahlungsart})`, links);
-    rechtsbuendig(formatEuro(z.betragCent), rechts);
-  }
-  if (gezahlt.length > 0 && !vermerke.bezahltAm && offen > 0) {
-    y -= 14;
-    text("Noch offen", links, { bold: true });
-    rechtsbuendig(formatEuro(offen), rechts, { bold: true });
-  }
-
-  y -= 30;
-  text(UST_BEFREIUNGSVERMERK, links, { farbe: grau });
-  if (n.praxis.iban && !vermerke.bezahltAm && offen > 0) {
-    y -= 14;
-    text(
-      `Bitte überweisen Sie ${gezahlt.length > 0 ? formatEuro(offen) : "den Betrag"} auf IBAN ${n.praxis.iban}, Verwendungszweck ${n.nummer}.`,
-      links,
-      { farbe: grau },
-    );
-  }
-  if (vermerke.bezahltAm) {
-    y -= 24;
-    text(`Betrag dankend erhalten am ${formatDatum(vermerke.bezahltAm)}.`, links, { bold: true });
-  }
+  // Titel
+  const titel = "Honorarnote Nr.";
+  const titelStil = { groesse: 17 } satisfies Stil;
+  const titelX = 455 - (breite(titel, titelStil) / K + 120) / 2;
+  text(titel, titelX, 215, titelStil);
+  const nrX = titelX + breite(titel, titelStil) / K + 8;
+  punkte(nrX, nrX + 112, 217);
+  text(n.nummer, nrX + 4, 213, { ...eintrag, bold: true, groesse: 12 });
+  const unter = "für psychotherapeutische Behandlungen";
+  text(unter, 455 - breite(unter, { groesse: 12 }) / K / 2, 245, { groesse: 12 });
   if (vermerke.storniertAm) {
-    y -= 24;
-    text(`STORNIERT am ${formatDatum(vermerke.storniertAm)}`, links, {
+    const storno = `STORNIERT am ${formatDatum(vermerke.storniertAm)}`;
+    text(storno, 455 - breite(storno, { groesse: 14, bold: true }) / K / 2, 278, {
       groesse: 14,
       bold: true,
-      farbe: rgb(0.7, 0.15, 0.15),
+      farbe: rot,
     });
   }
 
-  // Unterschrift unten auf der letzten Seite
-  if (y < 160) {
-    seite = doc.addPage(FORMAT);
+  // Patient und Versicherter: Familienname, Vorname, VSNR (sonst Geburtsdatum)
+  const personZeile = (y: number, werte?: [string, string, string]) => {
+    if (werte) {
+      text(passend(werte[0], 320, eintrag), 190, y - 5, eintrag);
+      text(passend(werte[1], 200, eintrag), 520, y - 5, eintrag);
+      rechtsbuendig(werte[2], 880, y - 5, eintrag);
+    }
+    punkte(190, 880, y);
+    text("Familienname", 190, y + 13, klein);
+    text("Vorname", 520, y + 13, klein);
+    rechtsbuendig("VSNR (Geburtsdatum)", 880, y + 13, klein);
+  };
+  text("Patient:", 43, 315);
+  personZeile(318, [
+    n.patient.nachname,
+    n.patient.vorname,
+    n.patient.svNummer
+      ? `${n.patient.svNummer} (${formatDatum(n.patient.geburtsdatum)})`
+      : formatDatum(n.patient.geburtsdatum),
+  ]);
+  text("Adresse:", 43, 370);
+  if (n.patient.anschrift) text(passend(n.patient.anschrift, 680, eintrag), 190, 367, eintrag);
+  punkte(190, 880, 372);
+  text("Versicherter:", 43, 425);
+  text("(wenn Patient", 43, 440, { groesse: 8 });
+  text("Angehöriger)", 43, 452, { groesse: 8 });
+  personZeile(428);
+
+  // Diagnose und Methode
+  text("Diagnose:", 43, 500);
+  const codes = icd10Liste(n.diagnoseIcd10);
+  const katalog = codes.length === 1 ? ICD10_KATALOG.find((e) => e.code === codes[0]) : undefined;
+  const diagnose = katalog ? `${katalog.code} ${katalog.text}` : codes.join(", ");
+  if (diagnose) text(passend(diagnose, 680, eintrag), 190, 497, eintrag);
+  punkte(190, 880, 502);
+  text("Behandlungs-", 43, 538);
+  text("methode:", 43, 555);
+  if (n.therapeut.behandlungsmethode)
+    text(passend(n.therapeut.behandlungsmethode, 680, eintrag), 190, 552, eintrag);
+  punkte(190, 880, 557);
+
+  // Sitzungen: Einzel (LUMIVA rechnet Einzelsitzungen ab), Dauer, Behandlungstage
+  text("Sitzungen:", 43, 593);
+  kaestchen(228, 593, true);
+  text("Einzel", 250, 593);
+  kaestchen(308, 593);
+  text("Gruppe", 330, 593);
+  kaestchen(398, 593);
+  text("Gespräch mit Angehörigen", 420, 593);
+  const dauern = new Set(n.sitzungen.map((s) => s.dauerMinuten));
+  text("Dauer je Sitzung", 655, 593);
+  punkte(772, 822, 595);
+  if (dauern.size === 1) rechtsbuendig(String([...dauern][0]), 815, 591, eintrag);
+  text("Minuten", 828, 593);
+
+  text("Behandlungstage:", 43, 633);
+  const tage = n.sitzungen.map(
+    (s) => formatDatum(s.datum) + (s.bezeichnung.startsWith("Ausfallhonorar") ? " (Ausfall)" : ""),
+  );
+  // Zwei Zeilen wie im Vordruck; passen nicht alle Tage hinein, folgt ein Beiblatt.
+  const zeilen: string[] = [""];
+  for (const tag of tage) {
+    const letzte = zeilen.length - 1;
+    const probe = zeilen[letzte] ? `${zeilen[letzte]}, ${tag}` : tag;
+    if (breite(probe, eintrag) / K <= 680) zeilen[letzte] = probe;
+    else zeilen.push(tag);
   }
-  y = 120;
-  seite.drawLine({
-    start: { x: rechts - 200, y },
-    end: { x: rechts, y },
-    thickness: 0.5,
-    color: grau,
+  const beiblatt = zeilen.length > 2;
+  if (beiblatt) {
+    text(`${tage.length} Behandlungstage, siehe Beiblatt`, 190, 630, eintrag);
+  } else {
+    zeilen.forEach((z, i) => {
+      text(z, 190, 630 + i * 57, eintrag);
+    });
+  }
+  punkte(190, 880, 635);
+  punkte(190, 880, 692);
+
+  const preise = new Set(n.sitzungen.map((s) => s.honorarCent));
+  const euroOhneZeichen = (cent: number) => formatEuro(cent).replace(/\s*€\s*/, "");
+  punkte(190, 290, 745);
+  rechtsbuendig(String(n.sitzungen.length), 285, 741, eintrag);
+  text("Sitzungen à €", 295, 743);
+  punkte(410, 510, 745);
+  if (preise.size === 1) rechtsbuendig(euroOhneZeichen([...preise][0] ?? 0), 505, 741, eintrag);
+
+  text("Gesamtbetrag €", 280, 798);
+  strich(415, 508, 800, 1.6);
+  rechtsbuendig(euroOhneZeichen(n.summeCent), 505, 794, { ...eintrag, bold: true });
+  // Befreiung für Heilbehandlungen, § 6 Abs. 1 Z 19 UStG.
+  text("umsatzsteuerbefreit gemäß § 6 Abs. 1 Z 19 UStG", 530, 797, { groesse: 7.5 });
+
+  // Zahlung: bezahlt (bar oder Karte, auch einzeln kassiert) oder Überweisung auf die Praxis.
+  // Die ÖGK erstattet nur gegen die bezahlte Honorarnote (https://oegk.at/psyche).
+  const gezahlt = vermerke.zahlungen ?? [];
+  const gezahltCent = gezahlt.reduce((s, z) => s + z.betragCent, 0);
+  const bezahltAm =
+    vermerke.bezahltAm ??
+    (gezahlt.length > 0 && gezahltCent >= n.summeCent ? (gezahlt.at(-1)?.am ?? null) : null);
+  const ueberweisung = !bezahltAm && !vermerke.storniertAm && !!n.praxis.iban;
+  kaestchen(43, 838, !!bezahltAm);
+  text("Betrag dankend erhalten", 65, 838);
+  kaestchen(43, 871);
+  text("Zahlschein ausgefolgt", 65, 871);
+  kaestchen(43, 904, ueberweisung);
+  text("Überweisung auf:", 65, 904);
+  if (ueberweisung && n.praxis.iban) text(n.praxis.iban, 205, 902, eintrag);
+  punkte(190, 470, 907);
+  text("IBAN", 205, 918, klein);
+  punkte(190, 470, 948);
+  text("BIC", 205, 959, klein);
+  // Rechts daneben, wo der Vordruck frei ist: schon kassierte Teilbeträge.
+  gezahlt.slice(0, 4).forEach((z, i) => {
+    text(
+      `Bezahlt am ${formatDatum(z.am)} (${z.zahlungsart}): ${formatEuro(z.betragCent)}`,
+      500,
+      838 + i * 16,
+      { groesse: 8, farbe: wert },
+    );
   });
-  y -= 12;
-  rechtsbuendig("Unterschrift und Stempel", rechts, { groesse: 8 });
+  if (!bezahltAm && gezahltCent > 0 && gezahltCent < n.summeCent)
+    text(
+      `Noch offen: ${formatEuro(n.summeCent - gezahltCent)}`,
+      500,
+      838 + Math.min(gezahlt.length, 4) * 16,
+      {
+        groesse: 8,
+        bold: true,
+        farbe: wert,
+      },
+    );
+
+  punkte(500, 880, 948);
+  text("Stampiglie und Unterschrift des Psychotherapeuten", 500, 961, klein);
+  text("am:", 43, 1003);
+  if (bezahltAm) text(formatDatum(bezahltAm), 80, 1000, eintrag);
+  punkte(75, 235, 1005);
+
+  // Anweisung des Kostenzuschusses: füllt der Patient selbst aus.
+  strich(43, 880, 1030, 2.2);
+  text("Anweisung des Kostenzuschusses/-ersatzes an (Zutreffendes bitte ankreuzen):", 43, 1066, {
+    groesse: 11,
+  });
+  kaestchen(43, 1118);
+  text("Bank:", 65, 1118);
+  punkte(118, 470, 1121);
+  text("IBAN:", 68, 1158);
+  punkte(118, 470, 1161);
+  text("BIC:", 68, 1199);
+  punkte(118, 470, 1202);
+  kaestchen(43, 1238);
+  text("Adresse", 65, 1238);
+  punkte(500, 880, 1158);
+  text("Unterschrift des Patienten", 500, 1171, klein);
+
+  if (beiblatt) {
+    // Beiblatt mit allen Behandlungstagen (nur bei Noten über viele Sitzungen).
+    let s = doc.addPage([BREITE, HOEHE]);
+    let y = 790;
+    const zeile = (t: string, x: number, o: Stil = {}) =>
+      s.drawText(druckbar(t), {
+        x,
+        y,
+        size: o.groesse ?? 10,
+        font: o.bold ? fett : schrift,
+        color: o.farbe ?? schwarz,
+      });
+    zeile(`Beiblatt zur Honorarnote Nr. ${n.nummer}: Behandlungstage`, 56, {
+      bold: true,
+      groesse: 12,
+    });
+    y -= 28;
+    for (const sitzung of n.sitzungen) {
+      if (y < 60) {
+        s = doc.addPage([BREITE, HOEHE]);
+        y = 790;
+      }
+      zeile(formatDatum(sitzung.datum), 56, { farbe: wert });
+      zeile(passend(sitzung.bezeichnung, 330), 140, { farbe: wert });
+      zeile(`${sitzung.dauerMinuten} Min.`, 400, { farbe: wert });
+      const betrag = formatEuro(sitzung.honorarCent);
+      s.drawText(druckbar(betrag), {
+        x: 539 - schrift.widthOfTextAtSize(druckbar(betrag), 10),
+        y,
+        size: 10,
+        font: schrift,
+        color: wert,
+      });
+      y -= 16;
+    }
+  }
 
   return doc.save();
 }

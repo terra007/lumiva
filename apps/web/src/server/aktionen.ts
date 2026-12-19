@@ -90,6 +90,7 @@ export async function praxisAnlegen(_: Ergebnis, d: FormData): Promise<Ergebnis>
       email: s(d, "email"),
       iban: s(d, "iban"),
       berufsbezeichnung: optional(d, "berufsbezeichnung"),
+      behandlungsmethode: optional(d, "behandlungsmethode"),
     }),
   );
   if (r?.ok) redirect("/");

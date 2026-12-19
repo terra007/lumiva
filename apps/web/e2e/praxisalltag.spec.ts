@@ -21,7 +21,7 @@ test("Patientin, Sitzung, Dokumentation und Honorarnote", async ({ page }) => {
 
   // PDF der Honorarnote.
   const pdf = await page.request.get(
-    (await page.getByRole("link", { name: nummer }).getAttribute("href")) ?? "",
+    (await page.getByRole("link", { name: nummer, exact: true }).getAttribute("href")) ?? "",
   );
   expect(pdf.status()).toBe(200);
   expect(pdf.headers()["content-type"]).toBe("application/pdf");
@@ -43,7 +43,24 @@ test("Patientin, Sitzung, Dokumentation und Honorarnote", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("region", { name: "Abrechenbar: Anna Berger" })).toBeVisible();
   await page.goto(`/patienten/${patientId}`);
-  await expect(page.getByRole("button", { name: "Honorarnote ausstellen" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Honorarnote für .* ausstellen$/ }).first(),
+  ).toBeVisible();
+});
+
+test("Honorarnote gleich nach „Erledigt“ im Kalender ausstellen", async ({ page }) => {
+  await neuePraxis(page);
+  const patientId = await patientAnlegen(page, "Clara", "Steiner");
+  await erledigteSitzung(page, patientId, "Clara Steiner");
+  const termin = page.locator("aside");
+  await termin.getByRole("button", { name: "Honorarnote ausstellen" }).click();
+  const note = termin.getByRole("link", { name: /^Honorarnote \d{4}-0001$/ });
+  await expect(note).toBeVisible();
+  // Kein zweites Mal für dieselbe Sitzung.
+  await expect(termin.getByRole("button", { name: "Honorarnote ausstellen" })).toHaveCount(0);
+  const pdf = await page.request.get((await note.getAttribute("href")) ?? "");
+  expect(pdf.status()).toBe(200);
+  expect((await pdf.body()).subarray(0, 4).toString()).toBe("%PDF");
 });
 
 test("Dokumentation löschen und aus dem Papierkorb wiederherstellen", async ({ page }) => {

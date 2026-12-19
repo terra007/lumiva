@@ -3,6 +3,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Fragment } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { Doku } from "@/components/doku";
+import { TerminHonorarnote } from "@/components/honorarnote";
 import { KassierenKnopf } from "@/components/kassieren";
 import { ThemedText } from "@/components/themed-text";
 import { Abzeichen, Fehler, Karte, Knopf, Laden, Seite, Trenner, Zeichen } from "@/components/ui";
@@ -164,6 +165,7 @@ function Termine({ titel, termine, leer }: { titel: string; termine: Termin[]; l
                 <Abzeichen text={STATUS[t.status] ?? t.status} art={t.status} />
               </View>
               <KassierenKnopf terminId={t.id} kassieren={t.kassieren} geparkt={t.geparkt} />
+              <TerminHonorarnote termin={t} />
             </Fragment>
           ))}
         </Karte>

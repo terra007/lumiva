@@ -5,16 +5,17 @@ import { and, eq } from "drizzle-orm";
 import type { Kontext, PraxisZugang } from "./trpc";
 
 /** Orte, an denen die Praxis Termine hat (Einstellungen). */
-/** Name und Berufsbezeichnung des Therapeuten, wie sie auf Honorarnote und Antrag stehen. */
+/** Name, Berufsbezeichnung und Methode des Therapeuten, wie sie auf Honorarnote und Antrag stehen. */
 export async function therapeutAngaben(
   db: Kontext["db"],
   praxisId: string,
   therapeutId: string,
-): Promise<{ name: string; berufsbezeichnung: string | null }> {
+): Promise<{ name: string; berufsbezeichnung: string | null; behandlungsmethode: string | null }> {
   const [t] = await db
     .select({
       name: schema.user.name,
       berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung,
+      behandlungsmethode: schema.mitgliedschaften.behandlungsmethode,
     })
     .from(schema.user)
     .leftJoin(
@@ -25,7 +26,11 @@ export async function therapeutAngaben(
       ),
     )
     .where(eq(schema.user.id, therapeutId));
-  return { name: t?.name ?? "", berufsbezeichnung: t?.berufsbezeichnung ?? null };
+  return {
+    name: t?.name ?? "",
+    berufsbezeichnung: t?.berufsbezeichnung ?? null,
+    behandlungsmethode: t?.behandlungsmethode ?? null,
+  };
 }
 
 export async function praxisOrte(db: Kontext["db"], praxisId: string): Promise<string[]> {

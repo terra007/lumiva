@@ -94,6 +94,8 @@ export const mitgliedschaften = pgTable(
     rolle: rolle().notNull(),
     /** Wie die Person auf der Honorarnote steht, z. B. "Psychotherapeutin (Verhaltenstherapie)". */
     berufsbezeichnung: text(),
+    /** Methode laut Psychotherapeutenliste, z. B. "Systemische Familientherapie"; steht auf der Honorarnote. */
+    behandlungsmethode: text(),
     /** § 45 Abs. 2 PThG 2024: Belehrung von Hilfspersonen über die Verschwiegenheit. */
     verschwiegenheitBelehrtAm: timestamp({ withTimezone: true }),
     erstelltAm: erstelltAm(),

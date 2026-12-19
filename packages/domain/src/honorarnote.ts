@@ -1,7 +1,3 @@
-/** Befreiungsvermerk für Heilbehandlungen nach § 6 Abs. 1 Z 19 UStG. */
-export const UST_BEFREIUNGSVERMERK =
-  "Umsatzsteuerfrei gemäß § 6 Abs. 1 Z 19 UStG (Heilbehandlung).";
-
 /**
  * Fortlaufende, lückenlose Honorarnotennummer je Praxis und Jahr, z. B. "2026-0042".
  * Die laufende Nummer vergibt die Datenbank; hier wird sie nur formatiert.
@@ -42,7 +38,8 @@ export type HonorarnoteInhalt = {
     email: string | null;
     iban: string | null;
   };
-  therapeut: { name: string; berufsbezeichnung: string | null };
+  /** behandlungsmethode fehlt bei Noten, die vor diesem Feld ausgestellt wurden. */
+  therapeut: { name: string; berufsbezeichnung: string | null; behandlungsmethode?: string | null };
   patient: {
     vorname: string;
     nachname: string;

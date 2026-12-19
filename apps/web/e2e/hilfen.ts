@@ -147,7 +147,11 @@ export async function dokuMitDiagnose(page: Page, patientId: string, text = "Ers
 
 export async function honorarnoteAusstellen(page: Page, patientId: string) {
   await page.goto(`/patienten/${patientId}`);
-  await page.getByRole("button", { name: "Honorarnote ausstellen" }).click();
+  // Eine Note je Sitzung: Knopf in der Zeile der Sitzung.
+  await page
+    .getByRole("button", { name: /^Honorarnote für .* ausstellen$/ })
+    .first()
+    .click();
   await expect(page.getByText("Keine offenen Sitzungen zum Abrechnen.")).toBeVisible();
   const nummer = page.getByRole("link", { name: /^\d{4}-\d{4}$/ }).first();
   return (await nummer.textContent()) ?? "";

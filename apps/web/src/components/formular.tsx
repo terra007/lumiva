@@ -27,7 +27,8 @@ export function Formular({
 }: {
   aktion: Aktion;
   children?: ReactNode;
-  knopf: string;
+  /** Absendeknopf unten; ohne: eigene Absendeknöpfe im Formular (z. B. einer je Zeile). */
+  knopf?: string;
   knopfKlasse?: string;
   className?: string;
   /** Felder nach Erfolg leeren, z. B. bei „Aufgabe hinzufügen“. */
@@ -52,7 +53,8 @@ export function Formular({
       // auch bei einem Fehler, und alle Eingaben wären weg.
       onSubmit={(e) => {
         e.preventDefault();
-        const daten = new FormData(e.currentTarget);
+        // Mit dem gedrückten Knopf: Sein name/value zählt mit, z. B. welche Zeile gemeint ist.
+        const daten = new FormData(e.currentTarget, e.nativeEvent.submitter);
         startTransition(() => ausfuehren(daten));
       }}
       className={className}
@@ -90,11 +92,13 @@ export function Formular({
           </button>
         </div>
       )}
-      <div>
-        <button type="submit" className={knopfKlasse} disabled={laeuft}>
-          {laeuft ? "Einen Moment …" : knopf}
-        </button>
-      </div>
+      {knopf && (
+        <div>
+          <button type="submit" className={knopfKlasse} disabled={laeuft}>
+            {laeuft ? "Einen Moment …" : knopf}
+          </button>
+        </div>
+      )}
     </form>
   );
 }

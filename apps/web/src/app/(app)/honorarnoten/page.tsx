@@ -1,17 +1,13 @@
 import { wienDatum } from "@lumiva/domain";
 import Link from "next/link";
-import { AktionsKnopf, Formular } from "@/components/formular";
+import { AktionsKnopf } from "@/components/formular";
+import { SitzungenAbrechnen } from "@/components/honorarnote-ausstellen";
 import { Kassieren } from "@/components/kassieren";
-import { BezahltAbzeichen, NotenStatus } from "@/components/noten-status";
-import { RechnungsortWahl } from "@/components/rechnungsort-wahl";
+import { NotenStatus } from "@/components/noten-status";
 import { Seitenkopf } from "@/components/seitenkopf";
 import { Zeichen } from "@/components/zeichen";
-import { datumIso, euro, formatDatum } from "@/lib/format";
-import {
-  honorarnoteAusstellen,
-  honorarnoteBezahlt,
-  honorarnoteStornieren,
-} from "@/server/aktionen";
+import { euro, formatDatum } from "@/lib/format";
+import { honorarnoteBezahlt, honorarnoteStornieren } from "@/server/aktionen";
 import { praxisApi } from "@/server/lumiva";
 
 const FILTER = {
@@ -93,48 +89,12 @@ export default async function Honorarnoten({ searchParams }: PageProps<"/honorar
                     </span>
                     <span className="font-semibold tabular-nums">{euro(p.summeCent)}</span>
                   </div>
-                  {therapeutisch ? (
-                    <Formular
-                      aktion={honorarnoteAusstellen}
-                      knopf="Honorarnote ausstellen"
-                      className="flex flex-col gap-3"
-                    >
-                      <input type="hidden" name="patientId" value={p.patientId} />
-                      <RechnungsortWahl praxis={praxis} orte={praxis.ortAnschriften} />
-                      <ul className="flex flex-col gap-2 text-sm">
-                        {p.sitzungen.map((t) => (
-                          <li key={t.id}>
-                            <label className="flex items-center gap-3">
-                              <input
-                                type="checkbox"
-                                name="terminIds"
-                                value={t.id}
-                                defaultChecked
-                                className="size-4 accent-akzent"
-                              />
-                              <span className="tabular-nums">
-                                {formatDatum(datumIso(t.beginn))}
-                              </span>
-                              <span className="flex-1 text-muted">{t.bezeichnung}</span>
-                              {t.bezahltAm && <BezahltAbzeichen />}
-                              <span className="tabular-nums">{euro(t.honorarCent)}</span>
-                            </label>
-                          </li>
-                        ))}
-                      </ul>
-                    </Formular>
-                  ) : (
-                    <ul className="flex flex-col gap-2 text-sm">
-                      {p.sitzungen.map((t) => (
-                        <li key={t.id} className="flex items-center gap-3">
-                          <span className="tabular-nums">{formatDatum(datumIso(t.beginn))}</span>
-                          <span className="flex-1 text-muted">{t.bezeichnung}</span>
-                          {t.bezahltAm && <BezahltAbzeichen />}
-                          <span className="tabular-nums">{euro(t.honorarCent)}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  <SitzungenAbrechnen
+                    patientId={p.patientId}
+                    sitzungen={p.sitzungen}
+                    praxis={praxis}
+                    darfAusstellen={therapeutisch}
+                  />
                 </section>
               ))}
             </div>
