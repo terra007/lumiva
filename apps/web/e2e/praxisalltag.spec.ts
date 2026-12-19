@@ -125,10 +125,47 @@ test("Feiertage und Urlaub im Kalender", async ({ page }) => {
 test("Praxisdaten und Honorare in den Einstellungen ändern", async ({ page }) => {
   await neuePraxis(page);
   await page.goto("/einstellungen");
-  await page.getByLabel("Telefon").fill("+43 1 234 56 78");
+  await page.getByLabel("Telefon", { exact: true }).fill("+43 1 234 56 78");
+  await page.getByLabel("Behandlungsmethode").fill("Hypnosepsychotherapie");
+  await page
+    .getByLabel("Stempel: Zeilen zwischen Name und Anschrift")
+    .fill("Praxis für\nPsychotherapie\nHypnose");
+  const gespeichert = page.waitForResponse((r) => r.request().method() === "POST");
   await page.getByRole("button", { name: "Speichern" }).first().click();
+  await gespeichert;
   await page.reload();
-  await expect(page.getByLabel("Telefon")).toHaveValue("+43 1 234 56 78");
+  await expect(page.getByLabel("Telefon", { exact: true })).toHaveValue("+43 1 234 56 78");
+  await expect(page.getByLabel("Behandlungsmethode")).toHaveValue("Hypnosepsychotherapie");
+
+  // Vorschau des Stempels, dann eine fotografierte Unterschrift (dunkler Strich auf hellem Papier).
+  const karte = page.locator("section", { hasText: "Stempel und Unterschrift" });
+  await expect(karte.getByText("Hypnose", { exact: true })).toBeVisible();
+  await expect(karte.getByText("Tel.: +43 1 234 56 78")).toBeVisible();
+  const foto = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 600;
+    c.height = 300;
+    const g = c.getContext("2d");
+    if (!g) return "";
+    g.fillStyle = "#f2efe8";
+    g.fillRect(0, 0, 600, 300);
+    g.strokeStyle = "#1f2f7a";
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(80, 220);
+    g.bezierCurveTo(200, 40, 320, 280, 520, 90);
+    g.stroke();
+    return c.toDataURL("image/jpeg").split(",")[1] ?? "";
+  });
+  await karte.getByLabel("Unterschrift").setInputFiles({
+    name: "unterschrift.jpg",
+    mimeType: "image/jpeg",
+    buffer: Buffer.from(foto, "base64"),
+  });
+  await expect(karte.getByAltText("Neue Unterschrift")).toBeVisible();
+  await karte.getByRole("button", { name: "Unterschrift übernehmen" }).click();
+  await expect(karte.getByAltText("Unterschrift", { exact: true }).first()).toBeVisible();
+  await expect(karte.getByRole("button", { name: "Unterschrift entfernen" })).toBeVisible();
 });
 
 test("Klick ins Kalenderraster schlägt Tag und Uhrzeit für den neuen Termin vor", async ({

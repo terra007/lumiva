@@ -328,11 +328,26 @@ export const honorarnotenRouter = router({
   /** PDF als Base64, damit es über JSON (Web und App) transportiert werden kann. */
   pdf: therapeutisch.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
     const { note, inhalt } = await noteLaden(ctx, input.id);
-    const zahlungen = await notenZahlungen(ctx.db, ctx.praxis.id, note.id);
+    const unterschriftId = inhalt.therapeut.unterschriftId;
+    const [zahlungen, [unterschrift]] = await Promise.all([
+      notenZahlungen(ctx.db, ctx.praxis.id, note.id),
+      unterschriftId
+        ? ctx.db
+            .select({ png: schema.unterschriften.png })
+            .from(schema.unterschriften)
+            .where(
+              and(
+                eq(schema.unterschriften.id, unterschriftId),
+                eq(schema.unterschriften.praxisId, ctx.praxis.id),
+              ),
+            )
+        : [],
+    ]);
     const bytes = await honorarnotePdf(inhalt, {
       bezahltAm: note.bezahltAm,
       storniertAm: note.storniertAm,
       zahlungen,
+      unterschrift: unterschrift ? Buffer.from(unterschrift.png, "base64") : null,
     });
     await protokollieren(ctx, "pdf", "honorarnote", note.id);
     return {

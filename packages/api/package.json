@@ -16,6 +16,7 @@
     "@better-auth/passkey": "1.7.18",
     "@lumiva/db": "workspace:*",
     "@lumiva/domain": "workspace:*",
+    "@pdf-lib/fontkit": "1.1.1",
     "@trpc/server": "11.25.0",
     "better-auth": "1.7.18",
     "pdf-lib": "1.17.1",
@@ -25,6 +26,7 @@
   "devDependencies": {
     "@types/node": "26.6.6",
     "typescript": "6.0.3",
-    "vitest": "5.1.0"
+    "vitest": "5.1.0",
+    "@fontsource/carlito": "5.3.1"
   }
 }

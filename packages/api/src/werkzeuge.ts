@@ -10,12 +10,20 @@ export async function therapeutAngaben(
   db: Kontext["db"],
   praxisId: string,
   therapeutId: string,
-): Promise<{ name: string; berufsbezeichnung: string | null; behandlungsmethode: string | null }> {
+): Promise<{
+  name: string;
+  berufsbezeichnung: string | null;
+  behandlungsmethode: string | null;
+  stempel: string | null;
+  unterschriftId: string | null;
+}> {
   const [t] = await db
     .select({
       name: schema.user.name,
       berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung,
       behandlungsmethode: schema.mitgliedschaften.behandlungsmethode,
+      stempel: schema.mitgliedschaften.stempel,
+      unterschriftId: schema.mitgliedschaften.unterschriftId,
     })
     .from(schema.user)
     .leftJoin(
@@ -30,6 +38,8 @@ export async function therapeutAngaben(
     name: t?.name ?? "",
     berufsbezeichnung: t?.berufsbezeichnung ?? null,
     behandlungsmethode: t?.behandlungsmethode ?? null,
+    stempel: t?.stempel ?? null,
+    unterschriftId: t?.unterschriftId ?? null,
   };
 }
 

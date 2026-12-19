@@ -19,6 +19,7 @@ import {
 import { praxisApi } from "@/server/lumiva";
 import { OrtZeile } from "./ort-zeile";
 import { Sicherheit } from "./sicherheit";
+import { StempelVorschau, UnterschriftHochladen } from "./stempel";
 
 export default async function Einstellungen() {
   const lumiva = await praxisApi();
@@ -62,9 +63,52 @@ export default async function Einstellungen() {
               <Feld name="email" label="E-Mail" typ="email" wert={e.email} />
             </div>
             <Feld name="iban" label="IBAN" wert={e.iban} />
+            <label className="etikett">
+              Stempel: Zeilen zwischen Name und Anschrift
+              <textarea
+                name="stempel"
+                rows={3}
+                defaultValue={e.stempel}
+                placeholder={"Praxis für\nPsychotherapie\nHypnose"}
+                className="eingabe"
+              />
+              <span className="font-normal text-muted text-xs">
+                Der Stempel auf der Honorarnote: dein Name, diese Zeilen, die Rechnungsadresse des
+                Orts der Sitzung und die Telefonnummer.
+              </span>
+            </label>
           </fieldset>
         </Formular>
       </section>
+      {e.rolle !== "assistenz" && (
+        <section className="karte flex flex-col gap-4">
+          <h2 className="karten-titel">Stempel und Unterschrift</h2>
+          <p className="text-muted text-sm">
+            So stehen Stempel und Unterschrift auf neuen Honorarnoten, mit der Rechnungsadresse des
+            Orts der Sitzung. Ausgestellte Noten behalten ihre.
+          </p>
+          <div className="flex flex-wrap justify-center gap-4 rounded-xl bg-leiste/60 p-4">
+            {/* Ein Stempel je Rechnungsadresse: Praxis und Orte mit eigener Anschrift. */}
+            {[
+              ...new Set(
+                [e, ...Object.values(e.ortAnschriften)].map(
+                  (a) => `${a.strasse}, ${a.plz} ${a.ort}`,
+                ),
+              ),
+            ].map((anschrift) => (
+              <StempelVorschau
+                key={anschrift}
+                name={e.benutzerName}
+                zeilen={e.stempel || e.berufsbezeichnung}
+                anschrift={anschrift}
+                telefon={e.telefon}
+                unterschrift={e.unterschrift}
+              />
+            ))}
+          </div>
+          <UnterschriftHochladen vorhanden={!!e.unterschrift} />
+        </section>
+      )}
       <section className="karte flex flex-col gap-4">
         <h2 className="karten-titel">Orte und Rechnungsadressen</h2>
         <p className="text-muted text-sm">

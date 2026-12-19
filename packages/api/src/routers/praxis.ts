@@ -2,8 +2,9 @@ import { type Datenbank, schema } from "@lumiva/db";
 import { datenschluesselVerpacken, neuerSchluessel } from "@lumiva/db/crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
-import { angemeldet, inhaberIn, inPraxis, oeffentlich, router } from "../trpc";
+import { angemeldet, inhaberIn, inPraxis, oeffentlich, router, therapeutisch } from "../trpc";
 import { praxisOrte } from "../werkzeuge";
 
 const praxisDaten = z.object({
@@ -36,7 +37,17 @@ const STANDARD_SITZUNGSARTEN = [
 const praxisEingabe = praxisDaten.extend({
   berufsbezeichnung: z.string().trim().max(120).optional(),
   behandlungsmethode: z.string().trim().max(120).optional(),
+  /** Stempelzeilen zwischen Name und Anschrift, höchstens fünf. */
+  stempel: z
+    .string()
+    .trim()
+    .max(300)
+    .refine((t) => t.split("\n").length <= 5, "Der Stempel hat höchstens fünf Zeilen.")
+    .optional(),
 });
+
+/** Kopf einer PNG-Datei; nur solche Bilder kommen als Unterschrift in die PDF. */
+const PNG_KOPF = "iVBORw0KGgo";
 
 /**
  * Eine Praxis lässt sich nur bei der Ersteinrichtung anlegen, solange es auf dem Server noch
@@ -104,6 +115,8 @@ export const praxisRouter = router({
       .select({
         berufsbezeichnung: schema.mitgliedschaften.berufsbezeichnung,
         behandlungsmethode: schema.mitgliedschaften.behandlungsmethode,
+        stempel: schema.mitgliedschaften.stempel,
+        unterschriftId: schema.mitgliedschaften.unterschriftId,
       })
       .from(schema.mitgliedschaften)
       .where(
@@ -113,6 +126,17 @@ export const praxisRouter = router({
         ),
       );
     if (!praxis) throw new TRPCError({ code: "NOT_FOUND" });
+    const [unterschrift] = mitglied?.unterschriftId
+      ? await ctx.db
+          .select({ png: schema.unterschriften.png })
+          .from(schema.unterschriften)
+          .where(
+            and(
+              eq(schema.unterschriften.id, mitglied.unterschriftId),
+              eq(schema.unterschriften.praxisId, ctx.praxis.id),
+            ),
+          )
+      : [];
     return {
       name: praxis.name,
       strasse: praxis.strasse,
@@ -125,6 +149,9 @@ export const praxisRouter = router({
       ortAnschriften: praxis.ortAnschriften,
       berufsbezeichnung: mitglied?.berufsbezeichnung ?? "",
       behandlungsmethode: mitglied?.behandlungsmethode ?? "",
+      stempel: mitglied?.stempel ?? "",
+      benutzerName: ctx.benutzer.name,
+      unterschrift: unterschrift ? `data:image/png;base64,${unterschrift.png}` : null,
       rolle: ctx.praxis.rolle,
     };
   }),
@@ -147,7 +174,57 @@ export const praxisRouter = router({
       .set({
         berufsbezeichnung: input.berufsbezeichnung || null,
         behandlungsmethode: input.behandlungsmethode || null,
+        stempel: input.stempel?.replace(/\r/g, "") || null,
       })
+      .where(
+        and(
+          eq(schema.mitgliedschaften.praxisId, ctx.praxis.id),
+          eq(schema.mitgliedschaften.benutzerId, ctx.benutzer.id),
+        ),
+      );
+  }),
+
+  /**
+   * Eigene Unterschrift für die Honorarnote, als PNG mit transparentem Hintergrund (Base64). Jede
+   * neue Unterschrift ist ein eigener Eintrag; ausgestellte Noten behalten ihre.
+   */
+  unterschriftSpeichern: therapeutisch
+    .input(
+      z.object({
+        png: z
+          .string()
+          .max(700_000, "Die Unterschrift ist zu groß.")
+          .regex(/^[A-Za-z0-9+/]+=*$/)
+          .refine((b) => b.startsWith(PNG_KOPF), "Bitte ein Bild als PNG senden."),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      // Muss sich in die PDF einbetten lassen, sonst ginge später keine Honorarnote mehr auf.
+      try {
+        await (await PDFDocument.create()).embedPng(Buffer.from(input.png, "base64"));
+      } catch {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Das Bild ist kein gültiges PNG." });
+      }
+      const [neu] = await ctx.db
+        .insert(schema.unterschriften)
+        .values({ praxisId: ctx.praxis.id, benutzerId: ctx.benutzer.id, png: input.png })
+        .returning({ id: schema.unterschriften.id });
+      await ctx.db
+        .update(schema.mitgliedschaften)
+        .set({ unterschriftId: neu?.id ?? null })
+        .where(
+          and(
+            eq(schema.mitgliedschaften.praxisId, ctx.praxis.id),
+            eq(schema.mitgliedschaften.benutzerId, ctx.benutzer.id),
+          ),
+        );
+    }),
+
+  /** Keine Unterschrift mehr auf neuen Noten; ausgestellte behalten ihre. */
+  unterschriftEntfernen: therapeutisch.mutation(async ({ ctx }) => {
+    await ctx.db
+      .update(schema.mitgliedschaften)
+      .set({ unterschriftId: null })
       .where(
         and(
           eq(schema.mitgliedschaften.praxisId, ctx.praxis.id),

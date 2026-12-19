@@ -39,7 +39,15 @@ export type HonorarnoteInhalt = {
     iban: string | null;
   };
   /** behandlungsmethode fehlt bei Noten, die vor diesem Feld ausgestellt wurden. */
-  therapeut: { name: string; berufsbezeichnung: string | null; behandlungsmethode?: string | null };
+  therapeut: {
+    name: string;
+    berufsbezeichnung: string | null;
+    behandlungsmethode?: string | null;
+    /** Zeilen des Stempels zwischen Name und Anschrift; fehlt bei älteren Noten. */
+    stempel?: string | null;
+    /** Unterschrift, mit der die Note ausgestellt wurde; fehlt bei älteren Noten. */
+    unterschriftId?: string | null;
+  };
   patient: {
     vorname: string;
     nachname: string;

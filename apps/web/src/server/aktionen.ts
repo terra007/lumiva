@@ -113,8 +113,19 @@ export async function praxisSpeichern(_: Ergebnis, d: FormData): Promise<Ergebni
       email: s(d, "email"),
       iban: s(d, "iban"),
       berufsbezeichnung: optional(d, "berufsbezeichnung"),
+      behandlungsmethode: optional(d, "behandlungsmethode"),
+      stempel: s(d, "stempel"),
     }),
   );
+}
+
+/** Unterschrift (PNG als Base64, schon freigestellt) für neue Honorarnoten. */
+export async function unterschriftSpeichern(png: string): Promise<Ergebnis> {
+  return ausfuehren(async () => (await api()).praxis.unterschriftSpeichern({ png }));
+}
+
+export async function unterschriftEntfernen(): Promise<Ergebnis> {
+  return ausfuehren(async () => (await api()).praxis.unterschriftEntfernen());
 }
 
 export async function orteSpeichern(_: Ergebnis, d: FormData): Promise<Ergebnis> {

@@ -6,7 +6,9 @@ import {
   icd10Liste,
   TRAEGER_NAME,
 } from "@lumiva/domain";
+import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { CARLITO_WOFF_BASE64 } from "./schriften/carlito";
 
 // Zeichen, die Helvetica (WinAnsi) zusätzlich zu Latin-1 darstellen kann.
 const WIN_ANSI_EXTRA = new Set("€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ");
@@ -43,9 +45,12 @@ export async function honorarnotePdf(
     storniertAm: string | null;
     /** Schon kassierte Beträge, etwa gleich nach der Sitzung (Registrierkasse). */
     zahlungen?: { am: string; betragCent: number; zahlungsart: string }[];
+    /** Unterschrift als PNG (transparenter Hintergrund), mit der die Note ausgestellt wurde. */
+    unterschrift?: Uint8Array | null;
   },
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
   doc.setTitle(`Honorarnote ${n.nummer}`);
   doc.setAuthor(n.praxis.name);
   doc.setCreator("LUMIVA");
@@ -54,6 +59,11 @@ export async function honorarnotePdf(
   const seite = doc.addPage([BREITE, HOEHE]);
   const schrift = await doc.embedFont(StandardFonts.Helvetica);
   const fett = await doc.embedFont(StandardFonts.HelveticaBold);
+  // Stempel in Carlito, metrisch gleich wie Calibri, wie der Stempel der Praxis.
+  const stempelSchrift = await doc.embedFont(Buffer.from(CARLITO_WOFF_BASE64, "base64"), {
+    subset: true,
+  });
+  const stempelGrau = rgb(0.3, 0.3, 0.3);
   const schwarz = rgb(0.1, 0.1, 0.1);
   // Eingetragene Werte etwas dunkelblau, damit sie sich vom Vordruck abheben.
   const wert = rgb(0.08, 0.16, 0.36);
@@ -123,6 +133,54 @@ export async function honorarnotePdf(
   const klein = { groesse: 7 } satisfies Stil;
   const eintrag = { farbe: wert, groesse: 10.5 } satisfies Stil;
 
+  // Stempel: Name, Zeilen wie „Praxis für / Psychotherapie / Hypnose“, Rechnungsadresse und
+  // Telefon, zentriert untereinander. Die Rechnungsadresse ist die des Orts der Sitzungen.
+  const stempelZeilen = [
+    { t: n.therapeut.name, g: 13 },
+    ...(n.therapeut.stempel ?? n.therapeut.berufsbezeichnung ?? "")
+      .split("\n")
+      .map((t) => ({ t: t.trim(), g: 11 })),
+    { t: n.praxis.anschrift, g: 11 },
+    { t: n.praxis.telefon ? `Tel.: ${n.praxis.telefon}` : "", g: 11 },
+  ].filter((z) => z.t);
+  /**
+   * Zeichnet den Stempel zwischen links und rechts (Pixel), letzte Grundlinie bei unten, nicht
+   * höher als oben; zu groß wird er verkleinert. Gibt den Rahmen in Punkt zurück.
+   */
+  const stempel = (links: number, rechts: number, unten: number, oben: number, mitte: boolean) => {
+    const zeilenAbstand = 1.12;
+    const roh = stempelZeilen.map((z) => ({
+      t: druckbar(z.t),
+      g: z.g,
+      b: stempelSchrift.widthOfTextAtSize(druckbar(z.t), z.g),
+    }));
+    if (roh.length === 0) return { x: xp(links), y: yp(unten), breite: 0, hoehe: 0 };
+    // Höhe von der untersten Grundlinie bis zur Oberkante der ersten Zeile.
+    const hoehe =
+      roh.slice(1).reduce((s, z) => s + z.g * zeilenAbstand, 0) + (roh[0]?.g ?? 0) * 0.75;
+    const breiteMax = Math.max(...roh.map((z) => z.b));
+    const f = Math.min(1, (yp(oben) - yp(unten)) / hoehe, (xp(rechts) - xp(links)) / breiteMax);
+    const blockBreite = breiteMax * f;
+    const x0 = mitte ? (xp(links) + xp(rechts) - blockBreite) / 2 : xp(links);
+    // Grundlinien von unten nach oben ermitteln, dann von oben nach unten zeichnen (Textreihenfolge).
+    const grundlinien: number[] = [];
+    let y = yp(unten);
+    for (const z of [...roh].reverse()) {
+      grundlinien.unshift(y);
+      y += z.g * zeilenAbstand * f;
+    }
+    roh.forEach((z, i) => {
+      seite.drawText(z.t, {
+        x: x0 + (blockBreite - z.b * f) / 2,
+        y: grundlinien[i] ?? yp(unten),
+        size: z.g * f,
+        font: stempelSchrift,
+        color: stempelGrau,
+      });
+    });
+    return { x: x0, y: yp(unten), breite: blockBreite, hoehe: hoehe * f };
+  };
+
   // Kopf: Ort und Datum, Stampiglie (Praxis und Therapeut), Feld für einen Code.
   const ort = /\d{4}\s+(.+)$/.exec(n.praxis.anschrift)?.[1]?.trim() ?? "";
   rechtsbuendig(
@@ -134,20 +192,7 @@ export async function honorarnotePdf(
   punkte(615, 880, 88);
   text("Ort, Datum der Ausstellung", 615, 101, klein);
 
-  const stempel = [
-    { t: n.praxis.name, o: { ...eintrag, bold: true } },
-    {
-      t:
-        n.therapeut.name +
-        (n.therapeut.berufsbezeichnung ? `, ${n.therapeut.berufsbezeichnung}` : ""),
-      o: eintrag,
-    },
-    { t: n.praxis.anschrift, o: eintrag },
-    { t: [n.praxis.telefon, n.praxis.email].filter(Boolean).join(" · "), o: eintrag },
-  ].filter((z) => z.t);
-  stempel.forEach((z, i) => {
-    text(passend(z.t, 380, z.o), 43, 128 - (stempel.length - 1 - i) * 18, z.o);
-  });
+  stempel(43, 420, 128, 30, false);
   punkte(43, 420, 135);
   text("Stampiglie des Psychotherapeuten", 43, 148, klein);
 
@@ -291,27 +336,37 @@ export async function honorarnotePdf(
   text("IBAN", 205, 918, klein);
   punkte(190, 470, 948);
   text("BIC", 205, 959, klein);
-  // Rechts daneben, wo der Vordruck frei ist: schon kassierte Teilbeträge.
-  gezahlt.slice(0, 4).forEach((z, i) => {
-    text(
-      `Bezahlt am ${formatDatum(z.am)} (${z.zahlungsart}): ${formatEuro(z.betragCent)}`,
-      500,
-      838 + i * 16,
-      { groesse: 8, farbe: wert },
-    );
+  // Neben „Betrag dankend erhalten“: schon kassierte Beträge, rechts bleibt Platz für den Stempel.
+  const zahlZeilen = [
+    gezahlt.length === 1 && gezahlt[0]
+      ? `Bezahlt am ${formatDatum(gezahlt[0].am)} (${gezahlt[0].zahlungsart}): ${formatEuro(gezahlt[0].betragCent)}`
+      : gezahlt.length > 1
+        ? `${gezahlt.length} Zahlungen bis ${formatDatum(gezahlt.at(-1)?.am)}: ${formatEuro(gezahltCent)}`
+        : "",
+    !bezahltAm && gezahltCent > 0 && gezahltCent < n.summeCent
+      ? `Noch offen: ${formatEuro(n.summeCent - gezahltCent)}`
+      : "",
+  ].filter(Boolean);
+  const zahlStil = { groesse: 8, farbe: wert } satisfies Stil;
+  zahlZeilen.forEach((z, i) => {
+    text(passend(z, 225, zahlStil), 250, 838 + i * 33, zahlStil);
   });
-  if (!bezahltAm && gezahltCent > 0 && gezahltCent < n.summeCent)
-    text(
-      `Noch offen: ${formatEuro(n.summeCent - gezahltCent)}`,
-      500,
-      838 + Math.min(gezahlt.length, 4) * 16,
-      {
-        groesse: 8,
-        bold: true,
-        farbe: wert,
-      },
-    );
 
+  // Stempel und Unterschrift über der Linie, die Unterschrift quer darüber wie von Hand.
+  const rahmen = stempel(500, 880, 940, 812, true);
+  if (vermerke.unterschrift) {
+    const bild = await doc.embedPng(vermerke.unterschrift);
+    // Etwas höher als der Stempel und über die Linie hinaus, wie die Unterschrift auf Papier.
+    const f = Math.min((rahmen.hoehe * 1.4) / bild.height, (xp(880) - xp(500)) / bild.width);
+    const b = bild.width * f;
+    const h = bild.height * f;
+    seite.drawImage(bild, {
+      x: rahmen.x + rahmen.breite / 2 - b / 2 + rahmen.breite * 0.08,
+      y: rahmen.y + rahmen.hoehe / 2 - h / 2 - rahmen.hoehe * 0.2,
+      width: b,
+      height: h,
+    });
+  }
   punkte(500, 880, 948);
   text("Stampiglie und Unterschrift des Psychotherapeuten", 500, 961, klein);
   text("am:", 43, 1003);
