@@ -25,9 +25,18 @@ const FARBEN = [
 ];
 const OHNE_FARBE = { text: "text-muted", rund: "bg-line/60 text-muted ring-line" };
 
+/** Größere Städte Österreichs (Landeshauptstädte und Statutarstädte); alle anderen Orte gelten als Dorf. */
+const STADT =
+  /\b(wien|graz|linz|salzburg|innsbruck|klagenfurt|villach|wels|st\.?\s*pölten|sankt\s+pölten|dornbirn|wiener\s+neustadt|steyr|feldkirch|bregenz|leoben|krems|eisenstadt|waidhofen|rust)\b/i;
+
+/** Symbol je Ort: Stadt (z. B. Wien) oder Dorf (z. B. Eggendorf im Thale). */
+export function ortSymbol(ort: string): "stadt" | "dorf" {
+  return STADT.test(ort) ? "stadt" : "dorf";
+}
+
 /**
- * Kleines Ortssymbol in der Farbe des Orts: mit Namen, nur als Symbol (Name im Tooltip) oder
- * `rund` als kleiner Kreis mit dem Anfangsbuchstaben, z. B. „W“ für Wien.
+ * Kleines Ortssymbol (Stadt oder Dorf) in der Farbe des Orts: mit Namen, nur als Symbol (Name im
+ * Tooltip) oder `rund` als kleiner Kreis.
  */
 export function OrtAngabe({
   ort,
@@ -53,7 +62,7 @@ export function OrtAngabe({
         title={ort}
         className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full font-semibold text-[0.7rem] ring-1 ${farben.rund} ${className}`}
       >
-        <span aria-hidden>{ort.trim().charAt(0).toUpperCase()}</span>
+        <Zeichen name={ortSymbol(ort)} className="size-3.5" />
         <span className="sr-only">Ort: {ort}</span>
       </span>
     );
@@ -61,7 +70,7 @@ export function OrtAngabe({
   const farbe = farben.text;
   return (
     <span className={`inline-flex min-w-0 items-center gap-0.5 ${className}`} title={ort}>
-      <Zeichen name="ort" className={`size-3.5 shrink-0 ${farbe}`} />
+      <Zeichen name={ortSymbol(ort)} className={`size-3.5 shrink-0 ${farbe}`} />
       <span className={nurSymbol ? "sr-only" : "truncate"}>
         <span className="sr-only">Ort: </span>
         {ort}
