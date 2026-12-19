@@ -50,6 +50,7 @@ export default async function Einrichten() {
           <Feld
             name="iban"
             label="IBAN"
+            placeholder="AT12 3456 7890 1234 5678"
             hinweis="Für den Überweisungshinweis auf der Honorarnote."
           />
         </Formular>

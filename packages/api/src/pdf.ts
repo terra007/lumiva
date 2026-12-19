@@ -3,6 +3,7 @@ import {
   formatEuro,
   type HonorarnoteInhalt,
   ICD10_KATALOG,
+  ibanLesbar,
   icd10Liste,
   TRAEGER_NAME,
 } from "@lumiva/domain";
@@ -331,7 +332,7 @@ export async function honorarnotePdf(
   text("Zahlschein ausgefolgt", 65, 871);
   kaestchen(43, 904, ueberweisung);
   text("Überweisung auf:", 65, 904);
-  if (ueberweisung && n.praxis.iban) text(n.praxis.iban, 205, 902, eintrag);
+  if (ueberweisung && n.praxis.iban) text(ibanLesbar(n.praxis.iban), 205, 902, eintrag);
   punkte(190, 470, 907);
   text("IBAN", 205, 918, klein);
   punkte(190, 470, 948);

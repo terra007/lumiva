@@ -1,5 +1,6 @@
 import { type Datenbank, schema } from "@lumiva/db";
 import { datenschluesselVerpacken, neuerSchluessel } from "@lumiva/db/crypto";
+import { ibanLesbar } from "@lumiva/domain";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
@@ -146,7 +147,7 @@ export const praxisRouter = router({
       ort: praxis.ort,
       telefon: praxis.telefon ?? "",
       email: praxis.email ?? "",
-      iban: praxis.iban ?? "",
+      iban: praxis.iban ? ibanLesbar(praxis.iban) : "",
       terminOrte: praxis.terminOrte,
       ortAnschriften: praxis.ortAnschriften,
       berufsbezeichnung: mitglied?.berufsbezeichnung ?? "",

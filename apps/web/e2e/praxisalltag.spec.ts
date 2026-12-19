@@ -127,6 +127,7 @@ test("Praxisdaten und Honorare in den Einstellungen ändern", async ({ page }) =
   await page.goto("/einstellungen");
   await page.getByLabel("Telefon", { exact: true }).fill("+43 1 234 56 78");
   await page.getByLabel("Behandlungsmethode").fill("Hypnosepsychotherapie");
+  await page.getByLabel("IBAN").fill("at611904300234573201");
   await page.getByLabel("Name auf Stempel und Honorarnote").fill("Mag. Maria Muster-Huber");
   await page
     .getByLabel("Stempel: Zeilen zwischen Name und Anschrift")
@@ -137,6 +138,8 @@ test("Praxisdaten und Honorare in den Einstellungen ändern", async ({ page }) =
   await page.reload();
   await expect(page.getByLabel("Telefon", { exact: true })).toHaveValue("+43 1 234 56 78");
   await expect(page.getByLabel("Behandlungsmethode")).toHaveValue("Hypnosepsychotherapie");
+  // Gespeichert ohne Leerzeichen, angezeigt in Vierergruppen.
+  await expect(page.getByLabel("IBAN")).toHaveValue("AT61 1904 3002 3457 3201");
 
   // Sitzungsart löschen, nach Rückfrage.
   const arten = page.locator("section", { hasText: "Sitzungsarten und Honorare" });

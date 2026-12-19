@@ -63,7 +63,7 @@ export default async function Einstellungen() {
               <Feld name="telefon" label="Telefon" typ="tel" wert={e.telefon} />
               <Feld name="email" label="E-Mail" typ="email" wert={e.email} />
             </div>
-            <Feld name="iban" label="IBAN" wert={e.iban} />
+            <Feld name="iban" label="IBAN" wert={e.iban} placeholder="AT12 3456 7890 1234 5678" />
             <Feld
               name="stempelName"
               label="Name auf Stempel und Honorarnote"
